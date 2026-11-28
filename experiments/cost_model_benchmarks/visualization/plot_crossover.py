@@ -1,8 +1,44 @@
 import numpy as np
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import json
 from pathlib import Path
 import argparse
+
+plt.rcParams.update(
+    {
+        "font.family": "serif",
+        "font.serif": ["Times New Roman", "Nimbus Roman", "DejaVu Serif"],
+        "mathtext.fontset": "stix",
+        "font.size": 12.0,
+        "axes.labelsize": 13.0,
+        "xtick.labelsize": 11.5,
+        "ytick.labelsize": 11.5,
+        "legend.fontsize": 11.0,
+        "axes.linewidth": 0.85,
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+    }
+)
+
+
+def _human_edges(n: float) -> str:
+    if n >= 1e6:
+        val = n / 1e6
+        return f"{val:.0f}M" if val >= 5 else f"{val:.1f}M"
+    if n >= 1e3:
+        val = n / 1e3
+        return f"{val:.0f}K" if val >= 20 else f"{val:.1f}K"
+    return f"{int(n)}"
+
+
+def _human_bracket(n: float) -> str:
+    if n >= 1e6:
+        return f"{n / 1e6:g}M"
+    if n >= 1e3:
+        return f"{n / 1e3:g}K"
+    return f"{int(n)}"
 
 
 def parse_args():
@@ -58,9 +94,9 @@ def plot_crossover_benchmark(payload, save_path="crossover_analysis.png"):
     single_gpu_times = np.array(single_gpu_times)
     multi_gpu_times = np.array(multi_gpu_times)
 
-    # Initialize Plot
-    fig, ax = plt.subplots(figsize=(10, 6), dpi=300)
-    ax.grid(True, which="both", ls=":", linewidth=0.5, alpha=0.5)
+    # Initialize Plot (sized for 0.49\textwidth side-by-side display without shrinking text)
+    fig, ax = plt.subplots(figsize=(5.4, 4.0), dpi=300)
+    ax.grid(True, which="major", ls="--", linewidth=0.55, alpha=0.45)
 
     # Plot Valid Single GPU points
     valid_mask = ~np.isnan(single_gpu_times)
@@ -68,10 +104,11 @@ def plot_crossover_benchmark(payload, save_path="crossover_analysis.png"):
         vertices[valid_mask],
         single_gpu_times[valid_mask],
         marker="o",
+        markersize=6.0,
         linestyle="-",
-        linewidth=2,
-        color="#1f77b4",
-        label="Single GPU",
+        linewidth=2.2,
+        color="#0072B2",
+        label="Single GPU ($W = 1$)",
     )
 
     # Plot Multi GPU points
@@ -79,10 +116,11 @@ def plot_crossover_benchmark(payload, save_path="crossover_analysis.png"):
         vertices,
         multi_gpu_times,
         marker="s",
+        markersize=6.0,
         linestyle="-",
-        linewidth=2,
-        color="#ff7f0e",
-        label=f"Distributed ($W={world_size}$ GPUs)",
+        linewidth=2.2,
+        color="#D55E00",
+        label=f"Distributed ($W = {world_size}$)",
     )
 
     # Annotate OOM boundaries safely under log y-scale
@@ -128,50 +166,55 @@ def plot_crossover_benchmark(payload, save_path="crossover_analysis.png"):
                         x_cross,
                         y_cross,
                         marker="*",
-                        color="#2ca02c",
-                        markersize=15,
+                        color="#009E73",
+                        markersize=14,
                         zorder=5,
                     )
+                    # Place label cleanly away from curves depending on whether crossover is left or right
+                    x_offset = -56 if lx_cross > 6.3 else 28
+                    y_offset = 34 if lx_cross > 6.3 else 36
                     ax.annotate(
-                        f"Crossover:\n~{int(x_cross):,} edges ({y_cross:.2f} ms)",
+                        f"Interpolated: ~{_human_edges(x_cross)} edges\n"
+                        f"(measured bracket: {_human_bracket(x1)}–{_human_bracket(x2)})",
                         xy=(x_cross, y_cross),
-                        xytext=(-15, 42),
+                        xytext=(x_offset, y_offset),
                         textcoords="offset points",
-                        fontsize=10,
+                        fontsize=10.0,
                         fontweight="bold",
-                        color="#2ca02c",
+                        color="#007A59",
                         ha="center",
+                        bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="#009E73", alpha=0.92),
                         arrowprops=dict(
                             arrowstyle="->",
-                            connectionstyle="arc3,rad=.2",
-                            color="#2ca02c",
+                            connectionstyle="arc3,rad=.18",
+                            color="#009E73",
+                            lw=1.3,
                         ),
                     )
                     crossover_found = True
                     break
 
     # Formatting
-    ax.set_title(
-        f"GNN Distributed Scaling Crossover ($W={world_size}$)\n"
-        f"Model: {model_name} | Partitioner: {partitioner} | $F={feature_dim}$",
-        fontsize=14,
-        pad=15,
-    )
-    ax.set_xlabel("Graph Size (Number of Edges)", fontsize=12)
-    ax.set_ylabel("Execution Time (ms)", fontsize=12)
+    ax.set_xlabel(r"Graph Size (Edges $|\mathcal{E}\,|$)", fontsize=13)
+    ax.set_ylabel("Layer Time (ms)", fontsize=13)
     ax.set_xscale("log")
     ax.set_yscale("log")
 
     all_valid = np.concatenate([single_gpu_times[valid_mask], multi_gpu_times])
     lo, hi = float(np.nanmin(all_valid)), float(np.nanmax(all_valid))
-    ax.set_ylim(lo * 0.65, hi * 1.8)
+    ax.set_ylim(lo * 0.65, hi * 2.1)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
 
-    ax.legend(loc="upper left", framealpha=0.9)
+    ax.legend(loc="upper left", frameon=True, facecolor="white", framealpha=0.92)
     fig.tight_layout()
 
     # Output
-    Path(save_path).parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(save_path, dpi=300, bbox_inches="tight")
+    out_p = Path(save_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_p, dpi=300, bbox_inches="tight")
+    if out_p.suffix.lower() == ".pdf":
+        fig.savefig(out_p.with_suffix(".png"), dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"Visualization saved to {save_path}")
     if crossover_found:

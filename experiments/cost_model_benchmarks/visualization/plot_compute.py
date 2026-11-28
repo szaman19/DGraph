@@ -24,17 +24,25 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.ticker as mticker
 
 from analysis import compute_forms
 
-COLORS = {"gcn": "#2ca02c", "edge": "#ff7f0e", "gcn_spmm":"#613cd1"}
+COLORS = {"gcn": "#009E73", "edge": "#D55E00", "gcn_spmm": "#0072B2"}
 plt.rcParams.update(
     {
-        "font.size": 9,
-        "axes.labelsize": 9,
-        "legend.fontsize": 8,
-        "xtick.labelsize": 8,
-        "ytick.labelsize": 8,
+        "font.family": "serif",
+        "font.serif": ["Times New Roman", "Nimbus Roman", "DejaVu Serif"],
+        "mathtext.fontset": "stix",
+        "font.size": 12.0,
+        "axes.titlesize": 13.0,
+        "axes.labelsize": 12.5,
+        "legend.fontsize": 10.5,
+        "xtick.labelsize": 11.0,
+        "ytick.labelsize": 11.0,
+        "axes.linewidth": 0.85,
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
         "figure.dpi": 300,
         "text.usetex": False,
     }
@@ -95,8 +103,18 @@ def fitted_compute(sweep_vals, fixed_val, sweep, model_type, primitives, feature
     ])
 
 
-def plot_one_panel(ax, rows, sweep, fixed_val, model_type, primitives, color, title,
-                   feature_dim):
+def _fmt_sci(val: int) -> str:
+    if val <= 0:
+        return "0"
+    exp = int(np.floor(np.log10(val)))
+    mant = val / (10 ** exp)
+    if abs(mant - 1.0) < 1e-6:
+        return rf"$10^{{{exp}}}$"
+    return rf"${mant:g}\times 10^{{{exp}}}$"
+
+
+def plot_one_panel(ax, rows, sweep, fixed_val, model_type, primitives, color, col_title,
+                   feature_dim, show_ylabel=True, show_title=False):
     xvals = [r[0] for r in rows]
     meds = np.array([r[3] for r in rows]) * 1e3
     lo = np.array([r[3] - r[4] for r in rows]) * 1e3
@@ -107,38 +125,55 @@ def plot_one_panel(ax, rows, sweep, fixed_val, model_type, primitives, color, ti
         meds,
         yerr=[lo, hi],
         fmt="o",
-        markersize=4,
+        markersize=5.5,
         color=color,
-        capsize=2,
-        linewidth=0.8,
-        elinewidth=0.8,
+        capsize=2.8,
+        linewidth=1.2,
+        elinewidth=1.1,
         label="Measured (IQR)",
     )
 
     fit = fitted_compute(xvals, fixed_val, sweep, model_type, primitives, feature_dim)
     if fit is not None:
-        ax.plot(xvals, fit * 1e3, "--", color=color, linewidth=1.2, label="Fit")
+        ax.plot(xvals, fit * 1e3, "--", color=color, linewidth=1.8, label="Model fit")
 
-    xlabel = "|V| (vertices)" if sweep == "vertices" else "|E| (edges)"
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel("Forward time (ms)")
-    ax.set_title(title, fontsize=9)
+    xlabel = r"Vertices $|\mathcal{V}\,|$" if sweep == "vertices" else r"Edges $|\mathcal{E}\,|$"
+    ax.set_xlabel(xlabel, fontsize=13.5)
+    if show_ylabel:
+        ax.set_ylabel("Forward Time (ms)", fontsize=13.5)
+    if show_title:
+        ax.set_title(col_title, pad=8, fontsize=14.0)
     ax.set_xscale("log")
 
     all_y = np.concatenate([meds, fit * 1e3]) if fit is not None else meds
     ymax = float(np.max(all_y))
     ymin = float(np.min(all_y))
     if ymax / max(ymin, 1e-9) >= 8.0:
-        # Non-linear (symlog) spacing anchored at 0 so multi-decade growth is
-        # legible without hiding the zero baseline.
-        linthresh = max(0.1, round(ymin, 1))
-        ax.set_yscale("symlog", linthresh=linthresh, linscale=0.6)
-        ax.set_ylim(bottom=0.0, top=ymax * 1.35)
+        ax.set_yscale("log")
+        ax.set_ylim(bottom=max(ymin * 0.65, 1e-2), top=ymax * 2.8)
+        ticks = [0.2, 0.5, 1, 2] if ymax <= 3.0 else [0.3, 1, 3, 6]
+        ax.yaxis.set_major_locator(mticker.FixedLocator(ticks))
+        ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g}"))
+        ax.yaxis.set_minor_locator(mticker.NullLocator())
     else:
-        ax.set_ylim(bottom=0.0, top=ymax * 1.25)
+        top_mult = 1.75 if float(meds[0]) > 0.65 * ymax else 1.48
+        ax.set_ylim(bottom=0.0, top=ymax * top_mult)
 
-    ax.legend(loc="upper left")
-    ax.grid(True, which="both", linestyle=":", linewidth=0.4)
+    fixed_sym = r"$|\mathcal{E}|$" if sweep == "vertices" else r"$|\mathcal{V}|$"
+    fixed_str = f"Fixed {fixed_sym} = {_fmt_sci(int(fixed_val))}, $F={feature_dim}$"
+    ax.legend(
+        loc="upper left",
+        title=fixed_str,
+        title_fontsize=10.5,
+        frameon=True,
+        facecolor="white",
+        framealpha=0.94,
+        fontsize=10.5,
+    )
+    ax.tick_params(labelsize=11.5)
+    ax.grid(True, which="major", linestyle="--", linewidth=0.5, alpha=0.45)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
 
 
 def parse_args():
@@ -169,8 +204,8 @@ def main():
     # two-row layout that did not exist. Only columns with at least one file
     # are drawn, so passing a subset still produces a sensible figure.
     columns = [
-        ("gcn", "GCN-like (per-edge)", args.gcn_vertex, args.gcn_edge),
-        ("edge", "Edge-conditioned", args.edge_vertex, args.edge_edge),
+        ("gcn", "GCN (Gather–Scatter)", args.gcn_vertex, args.gcn_edge),
+        ("edge", "Edge-Conditioned MPNN", args.edge_vertex, args.edge_edge),
         ("gcn_spmm", "GCN (SpMM)", args.spmm_vertex, args.spmm_edge),
     ]
     columns = [c for c in columns if c[2] or c[3]]
@@ -182,14 +217,14 @@ def main():
         )
 
     ncols = len(columns)
-    fig, axes = plt.subplots(2, ncols, figsize=(3.5 * ncols, 6), squeeze=False)
+    fig, axes = plt.subplots(2, ncols, figsize=(4.5 * ncols, 6.4), squeeze=False)
 
     panel_map = []
     for col, (model_type, title, vpath, epath) in enumerate(columns):
-        panel_map.append((model_type, vpath, axes[0][col], f"{title} — |V| sweep"))
-        panel_map.append((model_type, epath, axes[1][col], f"{title} — |E| sweep"))
+        panel_map.append((model_type, vpath, axes[0][col], title, col == 0, True))
+        panel_map.append((model_type, epath, axes[1][col], title, col == 0, False))
 
-    for model_type, path, ax, title in panel_map:
+    for model_type, path, ax, title, show_yl, show_tl in panel_map:
         if path is None:
             ax.set_visible(False)
             continue
@@ -203,8 +238,10 @@ def main():
             model_type,
             primitives,
             COLORS[model_type],
-            f"{title} (F={feature_dim})",
+            title,
             feature_dim,
+            show_ylabel=show_yl,
+            show_title=show_tl,
         )
 
     # fig.suptitle("GNN Compute Primitive: Forward Runtime vs. Graph Size", fontsize=10)

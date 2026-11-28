@@ -18,11 +18,18 @@ from typing import Dict, List, Optional, Tuple, Union
 import torch
 import torch.nn as nn
 
-from distributed_layers import DistributedBatchNorm1D
+from distributed_layers import DistributedBatchNorm1D, maybe_timer
 from DGraph import Communicator
 from DGraph.distributed import HaloExchange
 from DGraph.distributed.commInfo import CommunicationPattern
-from DGraph.utils.TimingReport import TimingReport
+
+DEFAULT_MAG240M_EDGE_TYPES: List[Tuple[int, int]] = [
+    (0, 0),
+    (0, 1),
+    (1, 0),
+    (1, 2),
+    (2, 1),
+]
 
 
 class PrecomputedTransposeSpMM(torch.autograd.Function):
@@ -51,23 +58,21 @@ def create_sparse_adj(
     """Converts a CommunicationPattern.local_edge_list into a pair of sparse CSR
     adjacencies ``(adj_csr, adj_t_csr)`` for SpMM aggregation with CPU fallback on
     CUDA OOM.
-
-    Same convention as experiments/OGB/GCN.py's create_sparse_adj: column 1 is
-    the local destination, column 0 is the source (into the augmented
-    [local_src ; halo_src] buffer HaloExchange produces). Rectangular because
-    the source side carries halo rows the destination side never needs:
-    ``adj_csr`` has shape ``[num_local_dst, num_local_src + num_halo_src]`` and
-    ``adj_t_csr`` is its transpose ``[num_local_src + num_halo_src, num_local_dst]``.
-
-    Homogeneous relations (num_local_src == num_local_dst) reduce to exactly
-    GCN.py's case; bipartite relations (e.g. author -> paper) differ only in
-    that num_local_src is the *source* type's local vertex count, which
-    CommunicationPattern doesn't itself store (it only tracks the destination
-    side + halo count), so callers pass it in explicitly.
     """
     num_aug = num_local_src + num_halo_src
 
     def _build_csr_pair(build_dev: torch.device) -> Tuple[torch.Tensor, torch.Tensor]:
+        if local_edge_list.size(0) == 0:
+            empty_idx = torch.empty((2, 0), dtype=torch.long, device=build_dev)
+            empty_vals = torch.empty(0, dtype=dtype, device=build_dev)
+            adj_csr = torch.sparse_coo_tensor(
+                empty_idx, empty_vals, size=(num_local_dst, num_aug), device=build_dev
+            ).to_sparse_csr()
+            adj_t_csr = torch.sparse_coo_tensor(
+                empty_idx, empty_vals, size=(num_aug, num_local_dst), device=build_dev
+            ).to_sparse_csr()
+            return adj_csr, adj_t_csr
+
         rows = local_edge_list[:, 1].to(build_dev)
         cols = local_edge_list[:, 0].to(build_dev)
         vals = torch.ones(local_edge_list.size(0), dtype=dtype, device=build_dev)
@@ -137,7 +142,7 @@ def build_or_load_csr_indices(
 
     adj_vals = adj_csr.values().contiguous()
     adj_t_vals = adj_t_csr.values().contiguous()
-    all_ones = bool((adj_vals == 1).all().item())
+    all_ones = nnz == 0 or bool((adj_vals == 1).all().item())
     if all_ones:
         payload = {
             "adj_crow": adj_crow,
@@ -212,25 +217,11 @@ def csr_pair_from_indices(
 
 
 class CommAwareGCN(nn.Module):
-    """GCN-style relational conv layer built on DGraph's HaloExchange + a
-    local sparse SpMM, mirroring experiments/OGB/GCN.py's GCNLayer, in place
-    of RGAT/GAT's attention mechanism (CommAwareGAT in RGAT.py).
+    """GCN-style relational conv layer built on DGraph's HaloExchange + local SpMM.
 
-    CommAwareGAT needs both endpoints of every edge materialized at once
-    (h_i and h_j, each [num_local_edges, F]) to score attention, plus an
-    extra scatter/gather round-trip to normalize that score into a softmax
-    denominator. HaloExchange instead ships only one row per *unique* remote
-    neighbour vertex across the network (not one row per edge), and the
-    aggregation itself is a single fused sparse matmul over the augmented
-    [num_local_src + num_halo_src, F] feature matrix -- so this layer never
-    materializes a dense per-edge tensor at all, unlike an earlier version of
-    this file (and RGAT) which used the NCCLEdgeConditionedGraphCommPlan
-    comm.gather/comm.scatter primitives directly.
-
-    The sparse adjacency is built once (from the static local_edge_list) and
-    cached on the module, since the graph doesn't change across training
-    iterations -- same as GCN.py's benchmark harness building it once before
-    the training loop.
+    Supports both aggregate-then-transform (``aggr_first=True``, default) and
+    transform-then-aggregate (``aggr_first=False``), which are mathematically
+    equivalent for linear ``nn.Linear(..., bias=False)`` projections.
     """
 
     def __init__(
@@ -242,12 +233,16 @@ class CommAwareGCN(nn.Module):
         residual: bool = False,
         name: str = "gcn",
         shared_adj_cache: Optional[Dict[tuple, Tuple[torch.Tensor, torch.Tensor]]] = None,
+        aggr_first: bool = True,
+        use_timers: bool = True,
     ):
         super(CommAwareGCN, self).__init__()
         self.linear = nn.Linear(in_channels, out_channels, bias=False)
         self.halo_exchanger = HaloExchange(comm)
         self.residual = residual
         self.name = name
+        self.aggr_first = aggr_first
+        self.use_timers = use_timers
         self._adj_cache: Optional[Tuple[torch.Tensor, torch.Tensor]] = None
         self._shared_adj_cache = shared_adj_cache
         if self.residual:
@@ -301,39 +296,41 @@ class CommAwareGCN(nn.Module):
         x_src: torch.Tensor,
         comm_pattern: CommunicationPattern,
     ):
-        """
-        Args:
-            x_dst: Destination-side local node features, used for the
-                residual connection and bias. Shape [num_local_dst, in_channels]
-                (optionally with a leading batch dim of size 1).
-            x_src: Source-side local node features to aggregate over. Shape
-                [num_local_src, in_channels] (same batch-dim convention).
-            comm_pattern: Precomputed CommunicationPattern for this relation
-                (see distributed_graph_dataset.get_halo_comm_patterns).
-
-        Returns:
-            out: Aggregated + transformed features, shape matching x_dst but
-                with out_channels features.
-        """
         n = self.name
         has_batch_dim = x_src.dim() == 3
         if has_batch_dim:
-            assert x_src.size(0) == 1 and x_dst.size(0) == 1, "only batch size 1 is supported"
+            assert (
+                x_src.size(0) == 1 and x_dst.size(0) == 1
+            ), "only batch size 1 is supported"
             x_src = x_src.squeeze(0)
             x_dst = x_dst.squeeze(0)
 
-        with TimingReport(f"{n}/comm/halo_exchange"):
-            boundary = self.halo_exchanger(x_src, comm_pattern)
+        if self.aggr_first:
+            with maybe_timer(f"{n}/comm/halo_exchange", self.use_timers):
+                boundary = self.halo_exchanger(x_src, comm_pattern)
 
-        with TimingReport(f"{n}/compute/spmm"):
-            x_aug = torch.cat([x_src, boundary], dim=0)
-            adj_csr, adj_t_csr = self._get_adj(
-                comm_pattern, x_src.size(0), x_aug.device, x_aug.dtype
-            )
-            agg = PrecomputedTransposeSpMM.apply(adj_csr, adj_t_csr, x_aug)
-            out = self.linear(agg)
+            with maybe_timer(f"{n}/compute/spmm", self.use_timers):
+                x_aug = torch.cat([x_src, boundary], dim=0)
+                adj_csr, adj_t_csr = self._get_adj(
+                    comm_pattern, x_src.size(0), x_aug.device, x_aug.dtype
+                )
+                agg = PrecomputedTransposeSpMM.apply(adj_csr, adj_t_csr, x_aug)
+                out = self.linear(agg)
+        else:
+            with maybe_timer(f"{n}/compute/linear", self.use_timers):
+                h_src = self.linear(x_src)
 
-        with TimingReport(f"{n}/compute/res_bias"):
+            with maybe_timer(f"{n}/comm/halo_exchange", self.use_timers):
+                boundary = self.halo_exchanger(h_src, comm_pattern)
+
+            with maybe_timer(f"{n}/compute/spmm", self.use_timers):
+                h_aug = torch.cat([h_src, boundary], dim=0)
+                adj_csr, adj_t_csr = self._get_adj(
+                    comm_pattern, h_src.size(0), h_aug.device, h_aug.dtype
+                )
+                out = PrecomputedTransposeSpMM.apply(adj_csr, adj_t_csr, h_aug)
+
+        with maybe_timer(f"{n}/compute/res_bias", self.use_timers):
             if self.residual:
                 out = out + self.res_net(x_dst)
             if self.bias is not None:
@@ -346,81 +343,95 @@ class CommAwareGCN(nn.Module):
 
 
 class CommAwareRGCN(nn.Module):
-    """Relational GCN: one CommAwareGCN per relation per layer, combined with
-    a per-vertex-type skip connection -- mirrors CommAwareRGAT's structure
-    (RGAT.py) but drops attention entirely, so it never needs to shrink
-    embedding_dim/hidden_channels to keep per-edge tensors in memory.
-    """
+    """Relational GCN over heterogeneous node types and active relations."""
 
     def __init__(
         self,
-        in_channels,
-        out_channels,
-        hidden_channels,
-        num_relations,
-        num_layers,
-        comm,
-        dropout=0.5,
+        in_channels: int,
+        out_channels: int,
+        hidden_channels: int,
+        num_relations: int,
+        num_layers: int,
+        comm: Communicator,
+        dropout: float = 0.5,
         shared_adj_cache: Optional[Dict[tuple, Tuple[torch.Tensor, torch.Tensor]]] = None,
+        active_relations: int = 5,
+        aggr_first: bool = True,
+        use_timers: bool = True,
+        num_node_types: int = 3,
+        edge_types: Optional[List[Tuple[int, int]]] = None,
     ):
         super(CommAwareRGCN, self).__init__()
-        self.layers = nn.ModuleList()
-        self.bn_layers = nn.ModuleList()
-        self.skip_layers = nn.ModuleList()
+        assert num_layers >= 1, "num_layers must be >= 1"
+        assert active_relations >= 1, "active_relations must be >= 1"
+
+        self.edge_types = (
+            list(edge_types)
+            if edge_types is not None
+            else list(DEFAULT_MAG240M_EDGE_TYPES)
+        )
+        self.num_relations = num_relations
+        self.active_relations = min(active_relations, num_relations, len(self.edge_types))
         self.num_layers = num_layers
+        self.num_node_types = num_node_types
         self.dropout = dropout
         self.comm = comm
+        self.aggr_first = aggr_first
+        self.use_timers = use_timers
         self._shared_adj_cache: Dict[tuple, Tuple[torch.Tensor, torch.Tensor]] = (
             shared_adj_cache if shared_adj_cache is not None else {}
         )
-        relation_specific_convs = []
 
-        for r in range(num_relations):
-            relation_specific_convs.append(
-                CommAwareGCN(
-                    in_channels,
+        self.layers = nn.ModuleList()
+        self.bn_layers = nn.ModuleList()
+        self.skip_layers = nn.ModuleList()
+        self._layer_rel_indices: List[List[int]] = []
+        self._layer_dst_types: List[List[int]] = []
+
+        for i in range(num_layers):
+            in_dim = in_channels if i == 0 else hidden_channels
+            is_last_layer = i == num_layers - 1
+
+            rel_indices = [
+                j
+                for j in range(self.active_relations)
+                if (not is_last_layer or self.edge_types[j][1] == 0)
+            ]
+            if self.active_relations == 1 or is_last_layer:
+                dst_types = [0]
+            else:
+                dst_types = sorted(
+                    {self.edge_types[j][1] for j in rel_indices} | {0}
+                )
+
+            self._layer_rel_indices.append(rel_indices)
+            self._layer_dst_types.append(dst_types)
+
+            layer_convs = nn.ModuleDict()
+            for r in rel_indices:
+                layer_convs[str(r)] = CommAwareGCN(
+                    in_dim,
                     hidden_channels,
                     bias=True,
                     residual=True,
                     comm=comm,
-                    name=f"rgcn/layer0/rel{r}",
+                    name=f"rgcn/layer{i}/rel{r}",
                     shared_adj_cache=self._shared_adj_cache,
+                    aggr_first=aggr_first,
+                    use_timers=use_timers,
                 )
-            )
-        self.layers.append(nn.ModuleList(relation_specific_convs))
+            self.layers.append(layer_convs)
 
-        for i in range(1, num_layers):
-            relation_specific_convs = []
-            for r in range(num_relations):
-                relation_specific_convs.append(
-                    CommAwareGCN(
-                        hidden_channels,
-                        hidden_channels,
-                        bias=True,
-                        residual=True,
-                        comm=comm,
-                        name=f"rgcn/layer{i}/rel{r}",
-                        shared_adj_cache=self._shared_adj_cache,
-                    )
+            layer_bns = nn.ModuleDict()
+            for nt in dst_types:
+                layer_bns[str(nt)] = DistributedBatchNorm1D(
+                    hidden_channels, recompute=True
                 )
-            self.layers.append(nn.ModuleList(relation_specific_convs))
+            self.bn_layers.append(layer_bns)
+            self.skip_layers.append(nn.Linear(in_dim, hidden_channels))
 
-        for _ in range(num_layers):
-            self.bn_layers.append(
-                DistributedBatchNorm1D(hidden_channels, recompute=True)
-            )
-
-        self.skip_layers.append(nn.Linear(in_channels, hidden_channels))
-        for _ in range(num_layers - 1):
-            self.skip_layers.append(nn.Linear(hidden_channels, hidden_channels))
-
-        self.in_place_relus = nn.ModuleList()
-        for _ in range(num_layers * 3):
-            self.in_place_relus.append(nn.ReLU(inplace=True))
-
-        self.in_place_dropouts = nn.ModuleList()
-        for _ in range(num_layers * 3):
-            self.in_place_dropouts.append(nn.Dropout(dropout))
+        self.relu = nn.ReLU(inplace=True)
+        self.drop = nn.Dropout(dropout)
 
         self.mlp = nn.Sequential(
             nn.Linear(hidden_channels, hidden_channels),
@@ -429,54 +440,60 @@ class CommAwareRGCN(nn.Module):
             nn.Dropout(dropout, inplace=False),
             nn.Linear(hidden_channels, out_channels),
         )
-        self.num_relations = num_relations
 
     def forward(self, xs, edge_types, comm_patterns: List[CommunicationPattern]):
-
         assert len(edge_types) == len(comm_patterns)
-        outs = xs
-        _mem_trace = os.getenv("MAG240M_MEM_TRACE", "0") == "1" and self.comm.get_rank() == 0
+        outs: List[Optional[torch.Tensor]] = list(xs)
+        _mem_trace = (
+            os.getenv("MAG240M_MEM_TRACE", "0") == "1" and self.comm.get_rank() == 0
+        )
 
         for i in range(self.num_layers):
-            with TimingReport(f"rgcn/layer{i}/compute/skip"):
-                temp_outs = [
-                    self.skip_layers[i](outs[feat]) for feat in range(len(outs))
-                ]
+            rel_indices = self._layer_rel_indices[i]
+            dst_types = self._layer_dst_types[i]
+
+            with maybe_timer(f"rgcn/layer{i}/compute/skip", self.use_timers):
+                temp_outs: Dict[int, torch.Tensor] = {
+                    nt: self.skip_layers[i](outs[nt]) for nt in dst_types
+                }
             if _mem_trace:
-                print(f"[mem_trace] layer{i} post-skip alloc={torch.cuda.memory_allocated()/1e9:.2f}GB max={torch.cuda.max_memory_allocated()/1e9:.2f}GB", flush=True)
-
-            for j, (edge_type, comm_pattern) in enumerate(zip(edge_types, comm_patterns)):
-                if j > 0:
-                    break
-
-                src_edge_type, dst_edge_type = edge_type
-
-                temp_outs[dst_edge_type] += self.layers[i][j](  # type: ignore
-                    outs[dst_edge_type], outs[src_edge_type], comm_pattern
+                print(
+                    f"[mem_trace] layer{i} post-skip alloc={torch.cuda.memory_allocated()/1e9:.2f}GB max={torch.cuda.max_memory_allocated()/1e9:.2f}GB",
+                    flush=True,
                 )
-            if _mem_trace:
-                print(f"[mem_trace] layer{i} post-conv alloc={torch.cuda.memory_allocated()/1e9:.2f}GB max={torch.cuda.max_memory_allocated()/1e9:.2f}GB", flush=True)
-            with TimingReport(f"rgcn/layer{i}/compute/bn_act"):
-                outs = [
-                    self.bn_layers[i](temp_outs[feat]) for feat in range(len(temp_outs))
-                ]
-                for feat in range(len(outs)):
-                    outs[feat] = self.in_place_relus[i * 3 + feat](outs[feat])
-                    outs[feat] = self.in_place_dropouts[i * 3 + feat](outs[feat])
-            if _mem_trace:
-                print(f"[mem_trace] layer{i} post-bn_act alloc={torch.cuda.memory_allocated()/1e9:.2f}GB max={torch.cuda.max_memory_allocated()/1e9:.2f}GB", flush=True)
 
-        dummy_prameters_use = bool(int(os.getenv("RGCN_DUMMY_ALL_PARAMS_USE", "0")))
-        if dummy_prameters_use:
-            # Dummy operation to touch all outs to avoid DDP's 'unused parameters'
-            dummy = torch.zeros(1, device=outs[0].device, dtype=outs[0].dtype)
-            for t in outs:
-                dummy = dummy + (
-                    t[0].sum() * 0.0
-                )  # zero-valued scalar that depends on t
-            outs[0][0] = outs[0][0] + dummy
+            for j in rel_indices:
+                src_edge_type, dst_edge_type = edge_types[j]
+                conv = self.layers[i][str(j)]
+                temp_outs[dst_edge_type] = temp_outs[dst_edge_type] + conv(
+                    outs[dst_edge_type], outs[src_edge_type], comm_patterns[j]
+                )
+
+            if _mem_trace:
+                print(
+                    f"[mem_trace] layer{i} post-conv alloc={torch.cuda.memory_allocated()/1e9:.2f}GB max={torch.cuda.max_memory_allocated()/1e9:.2f}GB",
+                    flush=True,
+                )
+
+            with maybe_timer(f"rgcn/layer{i}/compute/bn_act", self.use_timers):
+                next_outs: List[Optional[torch.Tensor]] = [None] * len(outs)
+                for nt in dst_types:
+                    h = self.bn_layers[i][str(nt)](temp_outs[nt])
+                    h = self.relu(h)
+                    h = self.drop(h)
+                    next_outs[nt] = h
+                outs = next_outs
+
+            if _mem_trace:
+                print(
+                    f"[mem_trace] layer{i} post-bn_act alloc={torch.cuda.memory_allocated()/1e9:.2f}GB max={torch.cuda.max_memory_allocated()/1e9:.2f}GB",
+                    flush=True,
+                )
 
         out = self.mlp(outs[0])
         if _mem_trace:
-            print(f"[mem_trace] post-mlp alloc={torch.cuda.memory_allocated()/1e9:.2f}GB max={torch.cuda.max_memory_allocated()/1e9:.2f}GB", flush=True)
+            print(
+                f"[mem_trace] post-mlp alloc={torch.cuda.memory_allocated()/1e9:.2f}GB max={torch.cuda.max_memory_allocated()/1e9:.2f}GB",
+                flush=True,
+            )
         return out

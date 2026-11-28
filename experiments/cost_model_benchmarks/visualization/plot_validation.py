@@ -21,9 +21,19 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 plt.rcParams.update({
-    "font.size": 9, "axes.labelsize": 9, "legend.fontsize": 8,
-    "xtick.labelsize": 8, "ytick.labelsize": 8,
-    "figure.dpi": 300, "text.usetex": False,
+    "font.family": "serif",
+    "font.serif": ["Times New Roman", "Nimbus Roman", "DejaVu Serif"],
+    "mathtext.fontset": "stix",
+    "font.size": 12.0,
+    "axes.labelsize": 13.0,
+    "legend.fontsize": 11.0,
+    "xtick.labelsize": 11.5,
+    "ytick.labelsize": 11.5,
+    "axes.linewidth": 0.85,
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42,
+    "figure.dpi": 300,
+    "text.usetex": False,
 })
 
 
@@ -70,40 +80,41 @@ def main():
                              if e["config"].get("world_size", 1) == w]
                   for w in ws_vals}
 
-    fig, ax = plt.subplots(figsize=(4.5, 4.5))
+    fig, ax = plt.subplots(figsize=(5.4, 4.0))
 
     all_vals = np.concatenate([meas, pred])
-    lo, hi = all_vals.min() * 0.9, all_vals.max() * 1.1
-    ax.plot([lo, hi], [lo, hi], "k--", linewidth=0.8, label="Ideal (y=x)")
+    lo, hi = all_vals.min() * 0.9, all_vals.max() * 1.08
+    ax.plot([lo, hi], [lo, hi], "k--", linewidth=1.1, label="Ideal ($y = x$)")
 
     # 10% error bands
     ax.fill_between([lo, hi], [lo * 0.9, hi * 0.9], [lo * 1.1, hi * 1.1],
-                    alpha=0.08, color="gray")
+                    alpha=0.10, color="gray")
 
     for label, idxs in groups.items():
         if not idxs:
             continue
         color = palette[label]
-        ax.scatter(meas[idxs], pred[idxs], s=22, color=color,
-                   alpha=0.85, label=label, zorder=3)
+        ax.scatter(meas[idxs], pred[idxs], s=36, color=color,
+                   alpha=0.9, edgecolors="#222222", linewidths=0.4, label=label, zorder=3)
 
     ax.set_xlim(lo, hi)
     ax.set_ylim(lo, hi)
     ax.set_xlabel("Measured $T_{\\mathrm{layer}}$ (ms)")
     ax.set_ylabel("Predicted $T_{\\mathrm{layer}}$ (ms)")
-    ax.set_title("Cost Model Validation: Predicted vs. Measured", fontsize=9)
 
     # Annotate MAPE
     mape_text = (
         f"Fit MAPE = {mape_fit*100:.1f}%\n"
         f"Held-out MAPE = {mape_held*100:.1f}%"
     )
-    ax.text(0.04, 0.96, mape_text, transform=ax.transAxes,
-            verticalalignment="top", fontsize=8,
-            bbox=dict(boxstyle="round,pad=0.3", facecolor="white", alpha=0.8))
+    ax.text(0.04, 0.95, mape_text, transform=ax.transAxes,
+            verticalalignment="top", fontsize=11.0,
+            bbox=dict(boxstyle="round,pad=0.35", facecolor="white", edgecolor="#999999", alpha=0.92))
 
-    ax.legend(loc="lower right", fontsize=8)
-    ax.grid(True, linestyle=":", linewidth=0.4)
+    ax.legend(loc="lower right", fontsize=11.0, frameon=True, facecolor="white", framealpha=0.92)
+    ax.grid(True, linestyle="--", linewidth=0.5, alpha=0.45)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
     fig.tight_layout()
 
     out = Path(args.output)

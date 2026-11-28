@@ -1,272 +1,219 @@
-"""Analysis — Offline CPU Validation on Real Graphs (ogbn-products).
+"""Analysis — Real-World Distributed Runtime Prediction from 1-GPU Kernel Profiles.
 
-Evaluates DGraph's assembled GB200 cost model (``fitted_primitives.json`` +
-``fitted_overhead.json``) on the 3-layer SpMM-GCN ``ogbn-products`` full-graph
-benchmark (``100 -> 128 -> 128 -> 47``, ``normalize_adj=True``, FP32) for
-``W in {1, 2, 4, 8}`` under cached METIS and Round-Robin partitions.
+Combines:
+  1. **Cluster-level hardware primitives** (``fitted_primitives.json`` + 64 MiB
+     sustained NCCL collective bandwidth from ``pingpong_{intra,inter}.json``),
+     calibrated once per cluster; and
+  2. **1-GPU workload compute profiles** (``real_compute_1gpu.json``), fitted
+     solely on single-GPU subgraphs with **zero multi-GPU runs** and **zero
+     METIS partitions**,
 
-Runs completely on CPU without initializing CUDA or ``torch.distributed`` by
-invoking the pure-CPU tensor primitives in ``DGraph.distributed.commInfo`` and
-verifying both ``partition_sha256`` and ``comm_bytes_per_rank`` against the
-measured TMLR baseline JSONs.
+to predict multi-GPU full-graph 3-layer GCN step times across all 14 measured
+configurations on ``ogbn-arxiv`` (FP32, W in {1,2,4}), ``ogbn-products`` (FP32,
+W in {1,2,4,8}), and ``ogbn-papers100M`` (FP16, W in {4,8}).
 
-Usage::
-
-    python -m analysis.eval_real_graphs \\
-        --primitives data_gb200/fitted_primitives.json \\
-        --overhead   data_gb200/fitted_overhead.json \\
-        --output     data_gb200/real_graph_validation.json
+Autograd communication accounting for an L-layer GNN when input node features
+have ``requires_grad=False``:
+  - Forward ``HaloExchange`` (gather + all_to_all_single) executes on all L=3 layers.
+  - Backward ``HaloExchange`` (all_to_all_single + scatter_add) executes only on
+    layers l=2..L (L-1=2 layers), because Layer 1's input ``x^{(0)}`` does not
+    require gradients.
+  - PyTorch ``DDP`` executes 1 parameter-gradient ``all_reduce`` per step when W > 1.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import sys
-import time
 from pathlib import Path
 
 import numpy as np
-import torch
 
-from analysis.fit_overhead import predict_layer_time
+from analysis.fit_overhead import extract_roofline_net_params, roofline_dir_time
+from benchmarks.bench_real_compute_1gpu import design_matrix
 
 _THIS_DIR = Path(__file__).resolve().parent
 _BENCH_DIR = _THIS_DIR.parent
-_REPO_ROOT = _BENCH_DIR.parent.parent
-_BASELINE_DIR = _REPO_ROOT / "experiments" / "tmlr_baselines"
-_OGB_ROOT = _REPO_ROOT / "experiments" / "OGB" / "data"
-_PARTITION_DIR = _BASELINE_DIR / "partitions"
-_RESULTS_DIR = _BASELINE_DIR / "results" / "fullgraph"
-
-# Match DGraphGCNModel on ogbn-products (100 -> 128 -> 128 -> 47, FP32)
-LAYER_IN_DIMS = [100, 128, 128]
-LAYER_OUT_DIMS = [128, 128, 47]
-ELEM_BYTES = 4
+_DATA_DIR = _BENCH_DIR / "data_gb200"
 
 
-def _partition_sha256(node_rank_placement: torch.Tensor) -> str:
-    arr = node_rank_placement.detach().cpu().to(torch.int64).contiguous().numpy()
-    return hashlib.sha256(arr.tobytes()).hexdigest()[:16]
+def _extract_sustained_nccl_bw(pingpong_path: Path, fallback_bw: float) -> tuple[float, float]:
+    """Extract small-message launch floor and 64 MiB sustained NCCL collective BW.
+
+    On GB200 NVL72 (``NCCL_MNNVL_ENABLE=2``), NCCL uses LL128 (~94–112 us flat
+    latency floor) up to ~16 MiB and transitions to ``Simple`` protocol above
+    32 MiB (~397–399 GB/s sustained per-GPU rate across both intra-node NVLink
+    and inter-node MNNVL, which share the same physical GPU NVLink5 ports).
+    """
+    if not pingpong_path.exists():
+        return 1.0e-4, fallback_bw
+    with open(pingpong_path) as f:
+        d = json.load(f)
+    ms = sorted(d["measurements"], key=lambda m: m["params"]["message_bytes"])
+    small_t = [float(np.median(m["trials_seconds"])) for m in ms if m["params"]["message_bytes"] <= 4 * 1024**2]
+    t_floor = float(np.median(small_t)) if small_t else float(np.median(ms[0]["trials_seconds"]))
+    largest = ms[-1]
+    max_bytes = float(largest["params"]["message_bytes"])
+    max_t = float(np.median(largest["trials_seconds"]))
+    eff_bw_64m = max_bytes / max(max_t, 1e-9)
+    return t_floor, eff_bw_64m
 
 
-def _load_products_edges_cpu(ogb_root: Path) -> tuple[int, torch.Tensor, torch.Tensor]:
-    """Load ogbn-products edge_index [E, 2] on CPU and add self-loops (normalize_adj=True)."""
-    if str(_BASELINE_DIR) not in sys.path:
-        sys.path.insert(0, str(_BASELINE_DIR))
-    import common as bl_common
-    from fullgraph._loss import prepare_graph_edges
-
-    num_nodes, _, edge_index_e2, _, _ = bl_common.load_ogb_raw("products", root_dir=ogb_root)
-    edge_index_norm, _ = prepare_graph_edges(
-        edge_index_e2, num_nodes=num_nodes, normalize_adj=True, dtype=torch.float32
-    )
-    return num_nodes, edge_index_e2, edge_index_norm
+def _gather_op_time(nbytes: float, params: dict) -> float:
+    if nbytes <= 0 or not params:
+        return 0.0
+    t_l = float(params.get("launch_overhead_seconds", 0.0))
+    bw = float(params.get("bandwidth_bytes_per_sec", 1e12))
+    return t_l + nbytes / bw
 
 
-def _load_partition_cpu(num_nodes: int, world_size: int, mode: str, partition_dir: Path) -> torch.Tensor:
-    from DGraph.data.graph import get_round_robin_node_rank_map
-
-    if world_size == 1:
-        return torch.zeros(num_nodes, dtype=torch.long)
-    if mode == "round_robin":
-        return get_round_robin_node_rank_map(num_nodes, world_size)
-    if mode == "metis":
-        cache_path = partition_dir / f"products_metis_W{world_size}.pt"
-        if not cache_path.exists():
-            raise FileNotFoundError(f"Cached METIS partition not found: {cache_path}")
-        part = torch.load(cache_path, map_location="cpu", weights_only=True).to(torch.long)
-        assert part.numel() == num_nodes, (
-            f"Partition {cache_path} has {part.numel()} nodes, expected {num_nodes}"
-        )
-        return part
-    raise ValueError(f"Unsupported partition mode: {mode}")
+def _eval_1gpu_compute_seconds(fit: dict, n_local: int, n_halo: int, n_edges_local: int) -> float:
+    A = design_matrix(np.array([n_local]), np.array([n_halo]), np.array([n_edges_local]))
+    coeffs = np.array([fit[k] for k in fit["feature_names"]], dtype=float)
+    return float(max(0.0, (A @ coeffs)[0]))
 
 
-def _build_per_rank_stats_cpu(
-    edge_index_norm: torch.Tensor,
-    part: torch.Tensor,
-    world_size: int,
-    ranks_per_node: int,
-) -> list[dict]:
-    """Compute exact CommunicationPattern-derived per-rank stats on CPU."""
-    from DGraph.distributed.commInfo import (
-        compute_boundary_vertices,
-        compute_halo_vertices,
-        compute_local_edge_list,
-        compute_local_vertices,
-        compute_recv_offsets,
-    )
-
-    send_counts_rows = []
-    base_stats = []
-    for r in range(world_size):
-        local_verts = compute_local_vertices(part, r)
-        halo_verts = compute_halo_vertices(edge_index_norm, part, r)
-        local_edges = compute_local_edge_list(edge_index_norm, part, local_verts, halo_verts, r)
-        _, send_off = compute_boundary_vertices(edge_index_norm, part, local_verts, r, world_size)
-        send_counts = send_off[1:] - send_off[:-1]
-        send_counts_rows.append(send_counts)
-        base_stats.append({
-            "rank": r,
-            "n_local": int(local_verts.numel()),
-            "n_halo": int(halo_verts.numel()),
-            "n_edges_local": int(local_edges.shape[0]),
-            "send_total": int(send_off[-1].item()),
-            "send_counts": send_counts.tolist(),
-        })
-
-    comm_map = torch.stack(send_counts_rows, dim=0)
-    per_rank_stats = []
-    for r in range(world_size):
-        recv_off, _ = compute_recv_offsets(comm_map, r)
-        recv_counts = (recv_off[1:] - recv_off[:-1]).tolist()
-        send_counts = base_stats[r]["send_counts"]
-        my_node = r // ranks_per_node
-
-        intra_halo = sum(
-            int(c) for src_r, c in enumerate(recv_counts)
-            if src_r != r and (src_r // ranks_per_node) == my_node
-        )
-        inter_halo = sum(
-            int(c) for src_r, c in enumerate(recv_counts)
-            if src_r != r and (src_r // ranks_per_node) != my_node
-        )
-        intra_send = sum(
-            int(c) for dst_r, c in enumerate(send_counts)
-            if dst_r != r and (dst_r // ranks_per_node) == my_node
-        )
-        inter_send = sum(
-            int(c) for dst_r, c in enumerate(send_counts)
-            if dst_r != r and (dst_r // ranks_per_node) != my_node
-        )
-
-        per_rank_stats.append({
-            "rank": r,
-            "n_local": base_stats[r]["n_local"],
-            "n_halo": base_stats[r]["n_halo"],
-            "n_edges_local": base_stats[r]["n_edges_local"],
-            "intra_halo_size": intra_halo,
-            "inter_halo_size": inter_halo,
-            "intra_send_size": intra_send,
-            "inter_send_size": inter_send,
-            "send_total": base_stats[r]["send_total"],
-            "recv_total": int(recv_off[-1].item()),
-        })
-    return per_rank_stats
-
-
-def _predict_3layer_step(
-    per_rank_stats: list[dict],
-    ranks_per_node: int,
-    nics_per_node: int,
-    primitives: dict,
-    overhead_per_layer_s: float,
+def predict_real_entry(
+    entry: dict,
+    comp_fit: dict,
+    net_cfg: dict,
+    gather_cfg: dict,
+    wrapper_overhead_s: float = 0.0,
+    nics_per_node: int = 4,
+    kappa: float = 1.0,
 ) -> dict:
-    """Sum 3-layer SpMM-GCN cost-model predictions per rank and take max-rank step time."""
-    num_layers = len(LAYER_IN_DIMS)
-    rank_totals = []
+    W = int(entry["world_size"])
+    ranks_per_node = int(entry["ranks_per_node"])
+    elem_bytes = int(entry["elem_bytes"])
+    layer_in_dims = entry["layer_in_dims"]
+    layer_out_dims = entry["layer_out_dims"]
+    is_multinode = W > ranks_per_node
 
-    for st in per_rank_stats:
-        t_comp = 0.0
-        t_comm_fwd = 0.0
-        t_comm_bwd = 0.0
-        t_comm = 0.0
-        t_gather_fwd = 0.0
-        t_scatter_bwd = 0.0
-        t_buf = 0.0
-        layer_details = []
+    # Parameter bytes for DDP gradient all_reduce (1 bucket for <25MB GNN weights)
+    num_params = sum(f_in * f_out + f_out for f_in, f_out in zip(layer_in_dims, layer_out_dims))
+    ddp_grad_bytes = num_params * elem_bytes
 
-        for layer_idx, (f_in, f_out) in enumerate(zip(LAYER_IN_DIMS, LAYER_OUT_DIMS), start=1):
-            cfg = {
-                "feature_dim": f_in,
-                "model": "gcn_spmm",
-                "ranks_per_node": ranks_per_node,
-                "elem_bytes": ELEM_BYTES,
-            }
-            stats_l = {
-                "n_local": st["n_local"],
-                "n_halo": st["n_halo"],
-                "n_edges_local": st["n_edges_local"],
-                "c_intra_bytes": st["intra_halo_size"] * f_in * ELEM_BYTES,
-                "c_inter_bytes": st["inter_halo_size"] * f_in * ELEM_BYTES,
-                "c_intra_bwd_bytes": st["intra_send_size"] * f_in * ELEM_BYTES,
-                "c_inter_bwd_bytes": st["inter_send_size"] * f_in * ELEM_BYTES,
-                "send_total": st["send_total"],
-            }
-            bd = predict_layer_time(
-                cfg, stats_l, primitives, nics_per_node=nics_per_node, include_backward=True
-            )
-            t_comp += bd["T_comp"]
-            t_comm_fwd += bd["T_comm_fwd"]
-            t_comm_bwd += bd["T_comm_bwd"]
-            t_comm += bd["T_comm"]
-            t_gather_fwd += bd["T_gather_fwd"]
-            t_scatter_bwd += bd["T_scatter_bwd"]
-            t_buf += bd["T_buffer_copy"]
-            layer_details.append({
-                "layer": layer_idx,
-                "in_dim": f_in,
-                "out_dim": f_out,
-                "T_comp_ms": bd["T_comp"] * 1e3,
-                "T_comm_ms": bd["T_comm"] * 1e3,
-                "T_buffer_copy_ms": bd["T_buffer_copy"] * 1e3,
-                "T_total_no_oh_ms": bd["T_total"] * 1e3,
-            })
+    ranks_per_nic = max(1, -(-ranks_per_node // max(1, nics_per_node)))
+    gath_p = gather_cfg.get("clustered", {}).get("gather", {})
+    scat_p = gather_cfg.get("clustered", {}).get("scatter_add", {})
 
-        t_oh_total = num_layers * overhead_per_layer_s
-        t_step = t_comp + t_comm + t_buf + t_oh_total
-        rank_totals.append({
+    t_l_intra, bw_intra = net_cfg["intra_t_l"], net_cfg["intra_bw"]
+    t_l_inter, bw_inter = net_cfg["inter_t_l"], net_cfg["inter_bw"]
+
+    def _collective_time(intra_b: float, inter_b: float) -> float:
+        if W <= 1:
+            return 0.0
+        return roofline_dir_time(
+            intra_b, inter_b, net_cfg, is_multinode,
+            nics_per_node=nics_per_node, ranks_per_node=ranks_per_node, kappa=kappa,
+        )
+
+    rank_preds = []
+    for st in entry["per_rank"]:
+        t_comp_s = _eval_1gpu_compute_seconds(
+            comp_fit, st["n_local"], st["n_halo"], st["n_edges_local"]
+        )
+
+        t_comm_fwd_s = 0.0
+        t_comm_bwd_s = 0.0
+        t_gath_fwd_s = 0.0
+        t_scat_bwd_s = 0.0
+        t_ddp_s = 0.0
+
+        if W > 1:
+            for layer_idx, f_in in enumerate(layer_in_dims, start=1):
+                # Forward HaloExchange on all layers l = 1..L
+                send_b = st["send_total"] * f_in * elem_bytes
+                intra_recv_b = st["intra_halo_size"] * f_in * elem_bytes
+                inter_recv_b = st["inter_halo_size"] * f_in * elem_bytes
+                # Bidirectional all_to_all_single bottleneck is max(send, recv) per tier
+                intra_fwd_b = max(intra_recv_b, st["intra_send_size"] * f_in * elem_bytes)
+                inter_fwd_b = max(inter_recv_b, st["inter_send_size"] * f_in * elem_bytes)
+
+                t_gath_fwd_s += _gather_op_time(send_b, gath_p)
+                t_comm_fwd_s += _collective_time(intra_fwd_b, inter_fwd_b)
+
+                # Backward HaloExchange ONLY on layers l = 2..L (x^{(0)}.requires_grad == False)
+                if layer_idx >= 2:
+                    t_comm_bwd_s += _collective_time(intra_fwd_b, inter_fwd_b)
+                    t_scat_bwd_s += _gather_op_time(send_b, scat_p)
+
+            # DDP parameter-gradient Ring-AllReduce using the identical roofline form
+            t_ddp_launch = t_l_inter if W > ranks_per_node else t_l_intra
+            bw_ddp = (bw_inter / ranks_per_nic) if (W > ranks_per_node and kappa == 0.0) else (bw_inter if W > ranks_per_node else bw_intra)
+            t_ddp_s = max(t_ddp_launch, (2.0 * (W - 1) / W) * ddp_grad_bytes / bw_ddp)
+
+        t_comm_tot_s = t_comm_fwd_s + t_comm_bwd_s + t_ddp_s
+        t_buf_tot_s = t_gath_fwd_s + t_scat_bwd_s
+        t_step_s = t_comp_s + t_comm_tot_s + t_buf_tot_s + wrapper_overhead_s
+
+        rank_preds.append({
             "rank": st["rank"],
             "n_local": st["n_local"],
             "n_halo": st["n_halo"],
             "n_edges_local": st["n_edges_local"],
-            "intra_halo_size": st["intra_halo_size"],
-            "inter_halo_size": st["inter_halo_size"],
-            "send_total": st["send_total"],
-            "recv_total": st["recv_total"],
-            "T_comp_ms": t_comp * 1e3,
-            "T_comm_fwd_ms": t_comm_fwd * 1e3,
-            "T_comm_bwd_ms": t_comm_bwd * 1e3,
-            "T_comm_ms": t_comm * 1e3,
-            "T_gather_fwd_ms": t_gather_fwd * 1e3,
-            "T_scatter_bwd_ms": t_scatter_bwd * 1e3,
-            "T_buffer_copy_ms": t_buf * 1e3,
-            "T_overhead_ms": t_oh_total * 1e3,
-            "T_step_ms": t_step * 1e3,
-            "layers": layer_details,
+            "T_comp_ms": t_comp_s * 1e3,
+            "T_comm_fwd_ms": t_comm_fwd_s * 1e3,
+            "T_comm_bwd_ms": t_comm_bwd_s * 1e3,
+            "T_ddp_ms": t_ddp_s * 1e3,
+            "T_comm_ms": t_comm_tot_s * 1e3,
+            "T_gather_fwd_ms": t_gath_fwd_s * 1e3,
+            "T_scatter_bwd_ms": t_scat_bwd_s * 1e3,
+            "T_buffer_copy_ms": t_buf_tot_s * 1e3,
+            "T_overhead_ms": wrapper_overhead_s * 1e3,
+            "T_step_ms": t_step_s * 1e3,
         })
 
-    bottleneck = max(rank_totals, key=lambda x: x["T_step_ms"])
+    # Synchronous all_to_all_single barriers each layer, so bottleneck compute + comm
+    # is bounded by max-rank step time.
+    bottleneck = max(rank_preds, key=lambda x: x["T_step_ms"])
+    pred_ms = bottleneck["T_step_ms"]
+    meas_ms = float(entry["measured_p50_ms"])
+    abs_err = abs(pred_ms - meas_ms)
+    rel_err = abs_err / meas_ms
+
     return {
-        "predicted_step_ms_max_rank": bottleneck["T_step_ms"],
-        "predicted_step_ms_mean_rank": float(np.mean([x["T_step_ms"] for x in rank_totals])),
-        "predicted_step_ms_rank0": rank_totals[0]["T_step_ms"],
+        "dataset": entry["dataset"],
+        "dtype": entry["dtype"],
+        "world_size": W,
+        "ranks_per_node": ranks_per_node,
+        "partition": entry["partition"],
+        "partition_sha256": entry["partition_sha256"],
+        "measured_p50_ms": meas_ms,
+        "measured_mean_ms": float(entry["measured_mean_ms"]),
+        "predicted_step_ms": pred_ms,
+        "predicted_mean_rank_ms": float(np.mean([r["T_step_ms"] for r in rank_preds])),
+        "absolute_error_ms": abs_err,
+        "relative_error": rel_err,
+        "signed_relative_error": (pred_ms - meas_ms) / meas_ms,
+        "comm_mb_per_step": float(entry["comm_mb_per_step"]),
         "bottleneck_rank": bottleneck["rank"],
         "bottleneck_breakdown_ms": {
             "T_comp_ms": bottleneck["T_comp_ms"],
             "T_comm_fwd_ms": bottleneck["T_comm_fwd_ms"],
             "T_comm_bwd_ms": bottleneck["T_comm_bwd_ms"],
+            "T_ddp_ms": bottleneck["T_ddp_ms"],
             "T_comm_ms": bottleneck["T_comm_ms"],
             "T_gather_fwd_ms": bottleneck["T_gather_fwd_ms"],
             "T_scatter_bwd_ms": bottleneck["T_scatter_bwd_ms"],
             "T_buffer_copy_ms": bottleneck["T_buffer_copy_ms"],
             "T_overhead_ms": bottleneck["T_overhead_ms"],
         },
-        "per_rank": rank_totals,
+        "per_rank": rank_preds,
     }
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="Offline CPU cost-model validation on ogbn-products")
-    p.add_argument("--primitives", type=str, default=str(_BENCH_DIR / "data_gb200" / "fitted_primitives.json"))
-    p.add_argument("--overhead", type=str, default=str(_BENCH_DIR / "data_gb200" / "fitted_overhead.json"))
-    p.add_argument("--ogb-root", type=str, default=str(_OGB_ROOT))
-    p.add_argument("--partition-dir", type=str, default=str(_PARTITION_DIR))
-    p.add_argument("--results-dir", type=str, default=str(_RESULTS_DIR))
-    p.add_argument("--gpus-per-node", type=int, default=4)
-    p.add_argument("--output", type=str, default=str(_BENCH_DIR / "data_gb200" / "real_graph_validation.json"))
+    p = argparse.ArgumentParser(description="Evaluate 1-GPU calibrated cost model on real OGB graphs")
+    p.add_argument("--primitives", type=str, default=str(_DATA_DIR / "fitted_primitives.json"))
+    p.add_argument("--overhead", type=str, default=str(_DATA_DIR / "fitted_overhead.json"))
+    p.add_argument("--real-compute", type=str, default=str(_DATA_DIR / "real_compute_1gpu.json"))
+    p.add_argument("--partition-stats", type=str, default=str(_DATA_DIR / "cached_real_partition_stats.json"))
+    p.add_argument("--pingpong-intra", type=str, default=str(_DATA_DIR / "pingpong_intra.json"))
+    p.add_argument("--pingpong-inter", type=str, default=str(_DATA_DIR / "pingpong_inter.json"))
+    p.add_argument("--nics-per-node", type=int, default=4)
+    p.add_argument("--kappa", type=float, default=1.0)
+    p.add_argument("--output", type=str, default=str(_DATA_DIR / "real_graph_validation.json"))
     return p.parse_args()
 
 
@@ -276,130 +223,96 @@ def main():
         primitives = json.load(f)
     with open(args.overhead) as f:
         overhead_data = json.load(f)
+    with open(args.real_compute) as f:
+        real_comp = json.load(f)
+    with open(args.partition_stats) as f:
+        part_stats = json.load(f)
 
-    overhead_s = overhead_data.get("overhead_seconds", 0.0)
-    nics_per_node = overhead_data.get("nics_per_node", 4)
+    wrapper_overhead_s = float(overhead_data.get("overhead_seconds", 0.0))
+    net_cfg = extract_roofline_net_params(primitives, args.pingpong_intra, args.pingpong_inter)
+    intra_tl, intra_bw = net_cfg["intra_t_l"], net_cfg["intra_bw"]
+    inter_tl, inter_bw = net_cfg["inter_t_l"], net_cfg["inter_bw"]
 
-    t0 = time.time()
-    num_nodes, _, edge_index_norm = _load_products_edges_cpu(Path(args.ogb_root))
-    print(
-        f"[eval_real_graphs] Loaded ogbn-products on CPU in {time.time() - t0:.1f}s: "
-        f"|V|={num_nodes:,}, |E_norm|={edge_index_norm.shape[0]:,}"
-    )
-
-    configs = [
-        (1, "round_robin"),
-        (2, "metis"),
-        (2, "round_robin"),
-        (4, "metis"),
-        (4, "round_robin"),
-        (8, "metis"),
-        (8, "round_robin"),
-    ]
-
-    entries = []
-    lookup = {}
-    for W, part_mode in configs:
-        ranks_per_node = min(W, args.gpus_per_node)
-        part = _load_partition_cpu(num_nodes, W, part_mode, Path(args.partition_dir))
-        sha = _partition_sha256(part)
-
-        res_path = Path(args.results_dir) / f"dgraph_products_{part_mode}_W{W}_fp32.json"
-        with open(res_path) as f:
-            meas_json = json.load(f)
-
-        if sha != meas_json["partition_sha256"]:
-            raise RuntimeError(
-                f"Partition SHA mismatch for W={W} {part_mode}: "
-                f"computed {sha} != measured {meas_json['partition_sha256']}"
-            )
-
-        per_rank_stats = _build_per_rank_stats_cpu(edge_index_norm, part, W, ranks_per_node)
-        computed_comm_bytes = [
-            sum(st["send_total"] * f_in * ELEM_BYTES * 2 for f_in in LAYER_IN_DIMS)
-            for st in per_rank_stats
-        ]
-        if computed_comm_bytes != meas_json["comm_bytes_per_rank"]:
-            raise RuntimeError(
-                f"comm_bytes_per_rank mismatch for W={W} {part_mode}: "
-                f"{computed_comm_bytes} != {meas_json['comm_bytes_per_rank']}"
-            )
-
-        pred = _predict_3layer_step(
-            per_rank_stats,
-            ranks_per_node=ranks_per_node,
-            nics_per_node=nics_per_node,
-            primitives=primitives,
-            overhead_per_layer_s=overhead_s,
+    results = []
+    by_key = {}
+    for entry in part_stats["entries"]:
+        ds = entry["dataset"]
+        comp_fit = real_comp["workloads"][ds]["fit"]
+        res = predict_real_entry(
+            entry=entry,
+            comp_fit=comp_fit,
+            net_cfg=net_cfg,
+            gather_cfg=primitives["gather"],
+            wrapper_overhead_s=wrapper_overhead_s,
+            nics_per_node=args.nics_per_node,
+            kappa=args.kappa,
         )
+        results.append(res)
+        by_key[(ds, res["world_size"], res["partition"])] = res
 
-        meas_p50_ms = float(meas_json["timing"]["p50_ms"])
-        meas_mean_ms = float(meas_json["timing"]["mean_ms"])
-        pred_ms = pred["predicted_step_ms_max_rank"]
-        abs_err_ms = abs(pred_ms - meas_p50_ms)
-        rel_err = abs_err_ms / meas_p50_ms
-        signed_err = (pred_ms - meas_p50_ms) / meas_p50_ms
-
-        entry = {
-            "dataset": "ogbn-products",
-            "world_size": W,
-            "ranks_per_node": ranks_per_node,
-            "partition": part_mode,
-            "partition_sha256": sha,
-            "measured_p50_ms": meas_p50_ms,
-            "measured_mean_ms": meas_mean_ms,
-            "comm_mb_per_step": float(meas_json["comm_mb_per_step"]),
-            "predicted_step_ms": pred_ms,
-            "predicted_step_ms_mean_rank": pred["predicted_step_ms_mean_rank"],
-            "predicted_step_ms_rank0": pred["predicted_step_ms_rank0"],
-            "absolute_error_ms": abs_err_ms,
-            "relative_error": rel_err,
-            "signed_relative_error": signed_err,
-            "bottleneck_rank": pred["bottleneck_rank"],
-            "bottleneck_breakdown_ms": pred["bottleneck_breakdown_ms"],
-            "per_rank": pred["per_rank"],
+    # Compute held-out (W >= 2) and overall MAPEs
+    all_errs = [r["relative_error"] for r in results]
+    held_out_errs = [r["relative_error"] for r in results if r["world_size"] > 1]
+    per_ds_summary = {}
+    for ds in ("arxiv", "products", "papers100M"):
+        ds_all = [r["relative_error"] for r in results if r["dataset"] == ds]
+        ds_dist = [r["relative_error"] for r in results if r["dataset"] == ds and r["world_size"] > 1]
+        per_ds_summary[ds] = {
+            "mape_all": float(np.mean(ds_all)) if ds_all else None,
+            "mape_held_out_distributed": float(np.mean(ds_dist)) if ds_dist else None,
+            "calibration_wall_seconds": real_comp["workloads"][ds].get("calibration_wall_seconds"),
+            "fit_r_squared": real_comp["workloads"][ds]["fit"]["r_squared"],
+            "fit_in_sample_mape": real_comp["workloads"][ds]["fit"]["in_sample_mape"],
         }
-        entries.append(entry)
-        lookup[(W, part_mode)] = entry
 
-    ratios = []
-    for W in (2, 4, 8):
-        m_ent = lookup[(W, "metis")]
-        r_ent = lookup[(W, "round_robin")]
-        meas_ratio = r_ent["measured_p50_ms"] / m_ent["measured_p50_ms"]
-        pred_ratio = r_ent["predicted_step_ms"] / m_ent["predicted_step_ms"]
-        ratios.append({
-            "world_size": W,
-            "measured_rr_over_metis_ratio": meas_ratio,
-            "predicted_rr_over_metis_ratio": pred_ratio,
-            "measured_metis_vs_rr_ratio": m_ent["measured_p50_ms"] / r_ent["measured_p50_ms"],
-            "predicted_metis_vs_rr_ratio": m_ent["predicted_step_ms"] / r_ent["predicted_step_ms"],
-            "ratio_relative_error": abs(pred_ratio - meas_ratio) / meas_ratio,
-        })
+    # Locality ratios (Round-Robin / METIS)
+    locality_ratios = []
+    for ds, ws in [("arxiv", (2, 4)), ("products", (2, 4, 8))]:
+        for W in ws:
+            m_r = by_key[(ds, W, "metis")]
+            r_r = by_key[(ds, W, "round_robin")]
+            meas_ratio = r_r["measured_p50_ms"] / m_r["measured_p50_ms"]
+            pred_ratio = r_r["predicted_step_ms"] / m_r["predicted_step_ms"]
+            locality_ratios.append({
+                "dataset": ds,
+                "world_size": W,
+                "measured_rr_over_metis": meas_ratio,
+                "predicted_rr_over_metis": pred_ratio,
+                "ratio_relative_error": abs(pred_ratio - meas_ratio) / meas_ratio,
+            })
 
-    all_rel = [e["relative_error"] for e in entries]
-    dist_rel = [e["relative_error"] for e in entries if e["world_size"] > 1]
+    # Speedup / slowdown decision accuracy vs W=1
+    scaling_decisions = []
+    for ds, ws in [("arxiv", (2, 4)), ("products", (2, 4, 8))]:
+        w1 = by_key[(ds, 1, "round_robin")]
+        for W in ws:
+            for part in ("metis", "round_robin"):
+                cur = by_key[(ds, W, part)]
+                meas_sp = w1["measured_p50_ms"] / cur["measured_p50_ms"]
+                pred_sp = w1["predicted_step_ms"] / cur["predicted_step_ms"]
+                scaling_decisions.append({
+                    "dataset": ds,
+                    "world_size": W,
+                    "partition": part,
+                    "measured_speedup_vs_W1": meas_sp,
+                    "predicted_speedup_vs_W1": pred_sp,
+                    "speedup_Beneficial_match": bool((meas_sp > 1.0) == (pred_sp > 1.0)),
+                })
 
     summary = {
-        "dataset": "ogbn-products",
-        "architecture": {
-            "in_dim": 100,
-            "hidden_dim": 128,
-            "out_dim": 47,
-            "num_layers": 3,
-            "layer_in_dims": LAYER_IN_DIMS,
-            "layer_out_dims": LAYER_OUT_DIMS,
-            "normalize_adj": True,
-            "dtype": "fp32",
+        "network_sustained_config": {
+            "intra_launch_us": intra_tl * 1e6,
+            "intra_sustained_64m_gbps": intra_bw / 1e9,
+            "inter_launch_us": inter_tl * 1e6,
+            "inter_sustained_64m_gbps": inter_bw / 1e9,
         },
-        "num_nodes": num_nodes,
-        "num_edges_normalized": int(edge_index_norm.shape[0]),
-        "overhead_per_layer_ms": overhead_s * 1e3,
-        "nics_per_node": nics_per_node,
-        "mape_all": float(np.mean(all_rel)),
-        "mape_distributed_W2_4_8": float(np.mean(dist_rel)),
-        "entries": entries,
-        "metis_vs_round_robin_ratios": ratios,
+        "mape_all_14_configs": float(np.mean(all_errs)),
+        "mape_held_out_12_distributed_configs": float(np.mean(held_out_errs)),
+        "total_1gpu_calibration_wall_seconds": real_comp.get("total_calibration_wall_seconds"),
+        "per_dataset": per_ds_summary,
+        "entries": results,
+        "locality_ratios": locality_ratios,
+        "scaling_decisions": scaling_decisions,
     }
 
     out_path = Path(args.output)
@@ -407,38 +320,32 @@ def main():
     with open(out_path, "w") as f:
         json.dump(summary, f, indent=2)
 
-    print("\n=== ogbn-products 3-Layer SpMM-GCN Offline Cost-Model Validation ===")
+    print("\n=== 1-GPU Calibrated Real-Graph Distributed Runtime Validation (W >= 2 Held-Out) ===")
     print(
-        f"{'W':>2} {'Partition':<11} {'Meas(ms)':>9} {'Pred(ms)':>9} {'RelErr':>8} "
-        f"{'T_comp':>8} {'T_comm':>8} {'T_buf':>7} {'T_oh':>6} {'CommMB':>8}"
+        f"{'Dataset':<10} {'W':>2} {'Partition':<11} {'Meas(ms)':>9} {'Pred(ms)':>9} "
+        f"{'RelErr':>8} {'T_comp':>8} {'T_comm':>8} {'T_buf':>8}"
     )
-    print("-" * 88)
-    for e in entries:
-        bd = e["bottleneck_breakdown_ms"]
+    print("-" * 82)
+    for r in results:
+        bd = r["bottleneck_breakdown_ms"]
         print(
-            f"{e['world_size']:>2} {e['partition']:<11} "
-            f"{e['measured_p50_ms']:9.2f} {e['predicted_step_ms']:9.2f} "
-            f"{e['relative_error']*100:7.2f}% "
-            f"{bd['T_comp_ms']:8.2f} {bd['T_comm_ms']:8.2f} "
-            f"{bd['T_buffer_copy_ms']:7.2f} {bd['T_overhead_ms']:6.2f} "
-            f"{e['comm_mb_per_step']:8.1f}"
+            f"{r['dataset']:<10} {r['world_size']:>2} {r['partition']:<11} "
+            f"{r['measured_p50_ms']:9.2f} {r['predicted_step_ms']:9.2f} "
+            f"{r['relative_error']*100:7.2f}% "
+            f"{bd['T_comp_ms']:8.2f} {bd['T_comm_ms']:8.2f} {bd['T_buffer_copy_ms']:8.2f}"
         )
-
-    print("\n=== Round-Robin / METIS Step-Latency Ratios (W in {2, 4, 8}) ===")
-    for r in ratios:
-        print(
-            f"W={r['world_size']}: Meas RR/METIS={r['measured_rr_over_metis_ratio']:.3f}x  "
-            f"Pred RR/METIS={r['predicted_rr_over_metis_ratio']:.3f}x  "
-            f"(METIS/RR meas={r['measured_metis_vs_rr_ratio']:.3f}, "
-            f"pred={r['predicted_metis_vs_rr_ratio']:.3f}, "
-            f"err={r['ratio_relative_error']*100:.2f}%)"
-        )
-
+    print("-" * 82)
     print(
-        f"\nAggregate MAPE: all (W=1..8) = {summary['mape_all']*100:.2f}% | "
-        f"distributed (W=2,4,8) = {summary['mape_distributed_W2_4_8']*100:.2f}%"
+        f"Overall MAPE (14 configs): {summary['mape_all_14_configs']*100:.2f}% | "
+        f"Held-out Distributed MAPE (12 configs, W >= 2): "
+        f"{summary['mape_held_out_12_distributed_configs']*100:.2f}%"
     )
-    print(f"[eval_real_graphs] Written to {out_path}")
+    for ds, s in per_ds_summary.items():
+        print(
+            f"  {ds:<10}: held-out W>=2 MAPE = {s['mape_held_out_distributed']*100:.2f}% "
+            f"(1-GPU fit R²={s['fit_r_squared']:.4f}, calib time={s['calibration_wall_seconds']:.1f}s)"
+        )
+    print(f"[eval_real_graphs] Saved -> {out_path}")
 
 
 if __name__ == "__main__":

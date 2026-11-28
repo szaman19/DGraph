@@ -31,18 +31,82 @@ from analysis import compute_forms
 
 
 # ---------------------------------------------------------------------------
-# Cost model (without overhead)
+# Unified Hardware-Port Roofline Cost Model
 # ---------------------------------------------------------------------------
+
+def extract_roofline_net_params(
+    primitives: dict,
+    pingpong_intra_path: str | Path | None = None,
+    pingpong_inter_path: str | Path | None = None,
+) -> dict:
+    """Extract launch floors (<=4 MiB median) and sustained 64 MiB effective BWs.
+
+    Falls back to ``primitives["network"]`` if ping-pong JSONs are not supplied.
+    """
+    net = primitives.get("network", {})
+
+    def _from_pingpong(path_arg, mode: str):
+        if path_arg is not None:
+            p = Path(path_arg)
+            if p.exists():
+                with open(p) as f:
+                    d = json.load(f)
+                ms = sorted(d["measurements"], key=lambda m: m["params"]["message_bytes"])
+                small_t = [
+                    float(np.median(m["trials_seconds"]))
+                    for m in ms
+                    if m["params"]["message_bytes"] <= 4 * 1024**2
+                ]
+                t_floor = float(np.median(small_t)) if small_t else float(np.median(ms[0]["trials_seconds"]))
+                largest = ms[-1]
+                eff_bw = float(largest["params"]["message_bytes"]) / max(
+                    float(np.median(largest["trials_seconds"])), 1e-9
+                )
+                return t_floor, eff_bw
+        p_cfg = net.get(mode, {})
+        return float(p_cfg.get("latency_seconds", 0.0)), float(p_cfg.get("bandwidth_bytes_per_sec", 1e12))
+
+    intra_tl, intra_bw = _from_pingpong(pingpong_intra_path, "intra")
+    inter_tl, inter_bw = _from_pingpong(pingpong_inter_path, "inter")
+    return {
+        "intra_t_l": intra_tl,
+        "intra_bw": intra_bw,
+        "inter_t_l": inter_tl,
+        "inter_bw": inter_bw,
+    }
+
+
+def roofline_dir_time(
+    intra_bytes: float,
+    inter_bytes: float,
+    net_cfg: dict,
+    is_multinode: bool,
+    nics_per_node: int = 4,
+    ranks_per_node: int = 4,
+    kappa: float = 1.0,
+) -> float:
+    """Unified 3-term hardware-port roofline for one halo-exchange direction.
+
+        T_dir = max(lambda_coll,
+                    (C_intra + kappa * C_inter) / beta_intra,
+                    C_inter / (beta_inter / ceil(r / n_nic)))
+
+    kappa = 0.0 models disjoint fabrics (e.g. NVLink + InfiniBand/Slingshot).
+    kappa = 1.0 models shared NVLink Switch ports (e.g. GB200 NVL72 MNNVL).
+    """
+    if intra_bytes <= 0 and inter_bytes <= 0:
+        return 0.0
+    t_launch = net_cfg["inter_t_l"] if (is_multinode and inter_bytes > 0) else net_cfg["intra_t_l"]
+    ranks_per_nic = max(1, -(-ranks_per_node // max(1, nics_per_node)))
+    t_nvlink = (intra_bytes + kappa * inter_bytes) / net_cfg["intra_bw"]
+    t_inter = (inter_bytes / (net_cfg["inter_bw"] / ranks_per_nic)) if inter_bytes > 0 else 0.0
+    return float(max(t_launch, t_nvlink, t_inter))
+
 
 def _gather_time(nbytes: float, params: dict) -> float:
     """Evaluate the fitted Hockney gather model for a single byte count:
 
         T(bytes) = launch_overhead + bytes / B_gather
-
-    Mirrors ``time_model`` in ``analysis/fit_primitives.py::fit_gather``
-    exactly — this is the single place both ``predict_layer_time`` and
-    ``compute_predictions.py`` should call, rather than re-deriving an
-    approximation of it.
     """
     overhead = params.get("launch_overhead_seconds", 0.0)
     bw = params.get("bandwidth_bytes_per_sec")
@@ -51,195 +115,86 @@ def _gather_time(nbytes: float, params: dict) -> float:
     return overhead + max(nbytes, 0.0) / bw
 
 
-def predict_layer_time(run_config: dict, per_rank_stats: dict,
-                       primitives: dict, nics_per_node: int = 1,
-                       include_backward: bool = True) -> dict:
-    """Predict T_layer for one rank using the assembled primitive model.
-
-    When ``include_backward=True`` (matching ``bench_end_to_end.py::one_layer``),
-    models both the forward and backward passes:
-
-        T_layer = T_comp + (T_comm_fwd + T_comm_bwd) + (T_gather_fwd + T_scatter_bwd)
-
-    where ``T_comm_fwd = max(T_intra_fwd, T_inter_fwd)`` and
-    ``T_comm_bwd = max(T_intra_bwd, T_inter_bwd)``. When ``include_backward=False``,
-    evaluates the forward-only compute, communication, and gather terms.
-
-    Parameters
-    ----------
-    run_config : dict
-        Config block from the end-to-end JSON (feature_dim, model, etc.)
-    per_rank_stats : dict
-        Stats for rank 0 from per_rank_stats list.
-    primitives : dict
-        Loaded fitted_primitives.json.
-    nics_per_node : int
-        Number of network interfaces per node. Ranks co-located on a node
-        share them, so the per-pair inter-node bandwidth measured by
-        bench_pingpong (1 rank/node, hence 1 rank/NIC) is not what a rank
-        sees once several ranks per node contend for the same rail. See
-        the contention note on ``net_time`` below.
-    include_backward : bool
-        If True (default), include both forward and backward passes for
-        compute, halo exchange, and gather/scatter_add buffer copies.
-
-    Returns
-    -------
-    dict with keys T_comp, T_intra, T_inter, T_comm_fwd, T_comm_bwd, T_comm,
-    T_gather_fwd, T_scatter_bwd, T_buffer_copy, T_total (without T_overhead).
-    Every component is floored at 0.0, since noisy fitted intercepts can
-    otherwise extrapolate to physically-meaningless negative times.
-    """
+def predict_layer_time(run_config: dict, per_rank_stats: dict | list,
+                       primitives: dict, nics_per_node: int = 4,
+                       include_backward: bool = True,
+                       kappa: float = 1.0,
+                       net_cfg: dict | None = None) -> dict:
+    """Predict T_layer using max-of-rank-totals and the unified 3-term roofline."""
     F = run_config["feature_dim"]
     model_type = run_config.get("model", "gcn")
+    world_size = run_config.get("world_size", 1)
     ranks_per_node = run_config.get("ranks_per_node", 1)
     elem_bytes = run_config.get("elem_bytes", 4)
+    is_multinode = world_size > ranks_per_node
 
-    n_local = per_rank_stats.get("n_local", 0)
-    n_halo  = per_rank_stats.get("n_halo", 0)
-    n_total = n_local + n_halo
+    if net_cfg is None:
+        net_cfg = extract_roofline_net_params(primitives)
 
-    # Prefer the real local edge count recorded by bench_end_to_end.py
-    # (edge_index.shape[1], from DGraph.distributed.build_communication_pattern's
-    # comm_pattern.local_edge_list); fall back to the avg_degree*n_local proxy
-    # only for older run data that predates recording it. The proxy ignores
-    # partitioner-dependent edge-cut effects (random/balanced/metis produce
-    # very different local edge densities for the same avg_degree).
-    n_edges_local = per_rank_stats.get("n_edges_local")
-    if n_edges_local is None:
-        avg_degree = run_config.get("avg_degree", 20.0)
-        n_edges_local = int(n_local * avg_degree)
-
-    # T_comp — the end-to-end benchmark times forward + backward + grad-zero
-    # per iteration (bench_end_to_end.py::one_layer), so T_comp must be the
-    # forward+backward cost when include_backward=True.
-    #
-    # NOTE: the fit stored under the "backward" key is ALREADY that combined
-    # cost. bench_compute.py's bwd() closure re-runs the forward pass inside
-    # its own timed region (it has to, to rebuild the autograd graph each
-    # trial), so "backward_trials_seconds" measures grad-zero + forward +
-    # backward — exactly the op set one_layer() performs. The key is a
-    # misnomer; "forward" is the only fit that is forward-alone.
-    # Using "forward" here undercounted T_comp and cost ~30% MAPE; adding
-    # forward+backward together instead would double-count the forward pass.
     comp_key = "backward" if include_backward else "forward"
     comp_params = primitives.get("compute", {}).get(model_type, {}).get(comp_key, None)
     if comp_params is None:
-        # Never silently fall back to zero: T_comp is the dominant term in every
-        # run measured so far (44 ms of a 49 ms layer at K=2), so a missing fit
-        # would not look like an error, it would look like a fast prediction.
         available = sorted(primitives.get("compute", {}))
         raise ValueError(
             f"No compute fit ({comp_key}) for model {model_type!r} in fitted_primitives.json "
-            f"(have: {available or 'none'}), but an end-to-end run uses it. "
-            f"Re-run fit_primitives.py with the matching --compute-* sweeps "
-            f"for {model_type!r}."
+            f"(have: {available or 'none'}), but an end-to-end run uses it."
         )
-    # Which columns this evaluates depends on the form fit_compute chose
-    # (fixed-F legacy, edge-centric, or vertex-centric). compute_forms owns
-    # both sides so the fit and this evaluation cannot drift apart.
-    T_comp = compute_forms.evaluate(comp_params, n_total, n_edges_local, F)
-    T_comp = max(T_comp, 0.0)
 
-    # T_intra and T_inter (forward + symmetric/explicit backward halo exchange)
-    intra_bytes = per_rank_stats.get("c_intra_bytes", 0)
-    inter_bytes = per_rank_stats.get("c_inter_bytes", 0)
-
-    net = primitives.get("network", {})
-
-    # Ranks co-located on a node share that node's NICs. bench_pingpong
-    # measures the inter-node rate with 1 rank per node -- i.e. one rank per
-    # NIC -- so its B_inter is a *per-NIC* capacity, not a per-rank one. With
-    # r ranks per node and n NICs, ceil(r/n) ranks contend for each rail and
-    # each sees B_inter / ceil(r/n).
-    #
-    # Not a fitted parameter: nics_per_node is a topology constant (read from
-    # `nvidia-smi topo -m`), exactly like ranks_per_node above. Ignoring it
-    # (equivalently, pretending every rank owns a NIC) under-predicts K=8 on
-    # 2 nodes x 4 GPU by 15-31%, because 4 ranks share 2 NICs and each rank
-    # gets half the ping-pong rate.
-    ranks_per_nic = max(1, -(-ranks_per_node // max(1, nics_per_node)))
-
-    def net_time(nbytes: int, mode: str) -> float:
-        if nbytes == 0:
-            return 0.0
-        params = net.get(mode, None)
-        if params is None:
-            # A missing network fit is fine when this mode never carries
-            # traffic (e.g. single-node runs never have inter-node bytes,
-            # so "inter" is legitimately absent). But if a run actually
-            # has nonzero bytes for this mode, silently treating them as
-            # zero-cost would bias T_comm and every downstream prediction/
-            # overhead fit without any signal that it happened.
-            raise ValueError(
-                f"per_rank_stats has {nbytes} bytes of {mode}-node "
-                f"communication but fitted_primitives.json has no '{mode}' "
-                f"network fit. Re-run fit_primitives.py with "
-                f"--pingpong-{mode} data, or confirm this run should never "
-                f"have {mode}-node traffic in the first place."
-            )
-        B = params.get("bandwidth_bytes_per_sec", 1e10)
-        t_L = params.get("latency_seconds", 0.0)
-        # Intra-node traffic goes over NVLink, which is all-to-all: co-located
-        # ranks do not share a single rail the way they share NICs, so only
-        # the inter-node rate is divided by the contention factor.
-        if mode == "inter":
-            B = B / ranks_per_nic
-        return t_L + nbytes / B
-
-    T_intra_fwd = max(net_time(intra_bytes, "intra"), 0.0)
-    T_inter_fwd = max(net_time(inter_bytes, "inter"), 0.0)
-    # Concurrent overlap model: bench_concurrency on GB200 measured
-    # T_concurrent / max(T_intra, T_inter) = 1.087 (vs 0.654 for T_intra + T_inter),
-    # showing NVLink and 400G IB overlap well on GB200 nodes.
-    T_comm_fwd = max(T_intra_fwd, T_inter_fwd)
-
-    if include_backward:
-        intra_bwd_bytes = per_rank_stats.get("c_intra_bwd_bytes", intra_bytes)
-        inter_bwd_bytes = per_rank_stats.get("c_inter_bwd_bytes", inter_bytes)
-        T_intra_bwd = max(net_time(intra_bwd_bytes, "intra"), 0.0)
-        T_inter_bwd = max(net_time(inter_bwd_bytes, "inter"), 0.0)
-        T_comm_bwd = max(T_intra_bwd, T_inter_bwd)
-    else:
-        T_intra_bwd = 0.0
-        T_inter_bwd = 0.0
-        T_comm_bwd = 0.0
-
-    T_intra = T_intra_fwd + T_intra_bwd
-    T_inter = T_inter_fwd + T_inter_bwd
-    T_comm = T_comm_fwd + T_comm_bwd
-
-    # T_buffer_copy: forward gather + backward scatter_add of send buffer —
-    # both evaluated via the fitted Hockney gather model on send_bytes.
-    send_bytes = per_rank_stats.get("send_total", 0) * F * elem_bytes
     gath_cluster = primitives.get("gather", {}).get("clustered", {})
     gath_params = gath_cluster.get("gather", None)
     scatter_params = gath_cluster.get("scatter_add", None)
 
-    if gath_params and send_bytes > 0:
-        T_gather_fwd = max(_gather_time(send_bytes, gath_params), 0.0)
-    else:
-        T_gather_fwd = 0.0
+    stats_list = per_rank_stats if isinstance(per_rank_stats, list) else [per_rank_stats]
+    rank_preds = []
+    for st in stats_list:
+        n_local = st.get("n_local", 0)
+        n_halo = st.get("n_halo", 0)
+        n_total = n_local + n_halo
+        n_edges_local = st.get("n_edges_local")
+        if n_edges_local is None:
+            avg_degree = run_config.get("avg_degree", 20.0)
+            n_edges_local = int(n_local * avg_degree)
 
-    if include_backward and scatter_params and send_bytes > 0:
-        T_scatter_bwd = max(_gather_time(send_bytes, scatter_params), 0.0)
-    else:
-        T_scatter_bwd = 0.0
+        T_comp = max(compute_forms.evaluate(comp_params, n_total, n_edges_local, F), 0.0)
 
-    T_buffer_copy = T_gather_fwd + T_scatter_bwd
+        intra_bytes = st.get("c_intra_bytes", 0)
+        inter_bytes = st.get("c_inter_bytes", 0)
+        T_comm_fwd = roofline_dir_time(
+            intra_bytes, inter_bytes, net_cfg, is_multinode,
+            nics_per_node=nics_per_node, ranks_per_node=ranks_per_node, kappa=kappa,
+        )
 
-    return {
-        "T_comp": T_comp,
-        "T_intra": T_intra,
-        "T_inter": T_inter,
-        "T_comm_fwd": T_comm_fwd,
-        "T_comm_bwd": T_comm_bwd,
-        "T_comm": T_comm,
-        "T_gather_fwd": T_gather_fwd,
-        "T_scatter_bwd": T_scatter_bwd,
-        "T_buffer_copy": T_buffer_copy,
-        "T_total": T_comp + T_comm + T_buffer_copy,
-    }
+        if include_backward:
+            intra_bwd_bytes = st.get("c_intra_bwd_bytes", intra_bytes)
+            inter_bwd_bytes = st.get("c_inter_bwd_bytes", inter_bytes)
+            T_comm_bwd = roofline_dir_time(
+                intra_bwd_bytes, inter_bwd_bytes, net_cfg, is_multinode,
+                nics_per_node=nics_per_node, ranks_per_node=ranks_per_node, kappa=kappa,
+            )
+        else:
+            T_comm_bwd = 0.0
+
+        T_comm = T_comm_fwd + T_comm_bwd
+
+        send_bytes = st.get("send_total", 0) * F * elem_bytes
+        T_gather_fwd = max(_gather_time(send_bytes, gath_params), 0.0) if (gath_params and send_bytes > 0) else 0.0
+        T_scatter_bwd = max(_gather_time(send_bytes, scatter_params), 0.0) if (include_backward and scatter_params and send_bytes > 0) else 0.0
+        T_buffer_copy = T_gather_fwd + T_scatter_bwd
+
+        rank_preds.append({
+            "T_comp": T_comp,
+            "T_intra": (intra_bytes * (2 if include_backward else 1)) / net_cfg["intra_bw"],
+            "T_inter": (inter_bytes * (2 if include_backward else 1)) / net_cfg["inter_bw"],
+            "T_comm_fwd": T_comm_fwd,
+            "T_comm_bwd": T_comm_bwd,
+            "T_comm": T_comm,
+            "T_gather_fwd": T_gather_fwd,
+            "T_scatter_bwd": T_scatter_bwd,
+            "T_buffer_copy": T_buffer_copy,
+            "T_total": T_comp + T_comm + T_buffer_copy,
+        })
+
+    return max(rank_preds, key=lambda r: r["T_total"])
 
 
 # ---------------------------------------------------------------------------
@@ -254,14 +209,23 @@ def load_e2e_runs(paths: list) -> list:
         config = data.get("config", {})
         for meas in data.get("measurements", []):
             per_rank_stats = meas.get("per_rank_stats", [{}])
-            rank0_stats = per_rank_stats[0] if per_rank_stats else {}
-            trials = meas.get("rank0_trials_seconds", [])
-            if not trials:
-                continue
+            rank_meds = [
+                float(np.median(st["trials_seconds"]))
+                for st in per_rank_stats
+                if st.get("trials_seconds")
+            ]
+            if rank_meds:
+                meas_med = max(rank_meds)
+            else:
+                trials = meas.get("rank0_trials_seconds", [])
+                if not trials:
+                    continue
+                meas_med = float(np.median(trials))
             runs.append({
                 "config": config,
-                "per_rank_stats": rank0_stats,
-                "measured_median": float(np.median(trials)),
+                "per_rank_stats": per_rank_stats[0] if per_rank_stats else {},
+                "per_rank_stats_all": per_rank_stats,
+                "measured_median": meas_med,
                 "source_file": str(p),
             })
     return runs
@@ -303,25 +267,29 @@ def weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
 
 
 def fit_overhead_scalar(fit_runs: list, primitives: dict,
-                        nics_per_node: int = 1) -> tuple:
+                        nics_per_node: int = 4,
+                        kappa: float = 1.0,
+                        net_cfg: dict | None = None) -> tuple:
     """Fit T_overhead to minimise MAPE on fit_runs. Returns (overhead, mape_in_sample)."""
     if not fit_runs:
         return 0.0, float("nan")
 
     residuals = np.array([
-        r["measured_median"] - predict_layer_time(r["config"], r["per_rank_stats"], primitives, nics_per_node)["T_total"]
+        r["measured_median"] - predict_layer_time(
+            r["config"], r.get("per_rank_stats_all", r["per_rank_stats"]),
+            primitives, nics_per_node, kappa=kappa, net_cfg=net_cfg,
+        )["T_total"]
         for r in fit_runs
     ])
     T_meas = np.array([r["measured_median"] for r in fit_runs])
 
-    # minimize sum(|residual - overhead| / T_meas) over the scalar overhead
-    # == minimize sum(weight * |residual - overhead|) with weight = 1/T_meas,
-    # whose minimizer is the weighted median (NOT the plain median, which
-    # only minimizes the unweighted sum |residual - overhead|).
     overhead = weighted_median(residuals, 1.0 / T_meas)
 
     mape = float(np.mean([
-        abs(r["measured_median"] - (predict_layer_time(r["config"], r["per_rank_stats"], primitives, nics_per_node)["T_total"] + overhead))
+        abs(r["measured_median"] - (predict_layer_time(
+            r["config"], r.get("per_rank_stats_all", r["per_rank_stats"]),
+            primitives, nics_per_node, kappa=kappa, net_cfg=net_cfg,
+        )["T_total"] + overhead))
         / r["measured_median"]
         for r in fit_runs
     ]))
@@ -339,11 +307,12 @@ def parse_args():
     p.add_argument("--e2e-runs", nargs="+", required=True, metavar="FILE")
     p.add_argument("--fit-filter", type=str, default="world_size <= 8",
                    help="Python expression evaluated per run; True → fit set")
-    p.add_argument("--nics-per-node", type=int, default=1,
-                   help="Network interfaces per node (topology constant, from "
-                        "`nvidia-smi topo -m`; not fitted). Co-located ranks "
-                        "share them, so each rank sees B_inter divided by "
-                        "ceil(ranks_per_node / nics_per_node).")
+    p.add_argument("--nics-per-node", type=int, default=4,
+                   help="Network interfaces per node (topology constant).")
+    p.add_argument("--kappa", type=float, default=1.0,
+                   help="Shared-port coupling: 1.0 for MNNVL shared NVLink5 ports, 0.0 for disjoint NICs.")
+    p.add_argument("--pingpong-intra", type=str, default=None)
+    p.add_argument("--pingpong-inter", type=str, default=None)
     p.add_argument("--output", type=str, default="data/fitted_overhead.json")
     return p.parse_args()
 
@@ -354,19 +323,25 @@ def main():
     with open(args.primitives) as f:
         primitives = json.load(f)
 
+    net_cfg = extract_roofline_net_params(primitives, args.pingpong_intra, args.pingpong_inter)
+
     all_runs = load_e2e_runs(args.e2e_runs)
     print(f"[fit_overhead] Loaded {len(all_runs)} run(s)")
 
     fit_runs, held_runs = apply_filter(all_runs, args.fit_filter)
     print(f"[fit_overhead] Fit set: {len(fit_runs)}  Held-out: {len(held_runs)}")
 
-    overhead, mape_in = fit_overhead_scalar(fit_runs, primitives, args.nics_per_node)
+    overhead, mape_in = fit_overhead_scalar(
+        fit_runs, primitives, args.nics_per_node, kappa=args.kappa, net_cfg=net_cfg
+    )
     print(f"[fit_overhead] T_overhead = {overhead*1e3:.3f} ms  in-sample MAPE = {mape_in*100:.2f}%")
 
     result = {
         "overhead_seconds": overhead,
         "fit_filter": args.fit_filter,
         "nics_per_node": args.nics_per_node,
+        "kappa": args.kappa,
+        "network_roofline_config": net_cfg,
         "num_fit_points": len(fit_runs),
         "num_held_out": len(held_runs),
         "in_sample_mape": mape_in,

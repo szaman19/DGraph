@@ -20,18 +20,24 @@ import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.ticker import LogLocator
+import matplotlib.ticker as mticker
 
 # ---------------------------------------------------------------------------
 # Shared style
 # ---------------------------------------------------------------------------
-COLORS = {"intra": "#1f77b4", "inter": "#d62728"}
+COLORS = {"intra": "#0072B2", "inter": "#D55E00"}
 plt.rcParams.update({
-    "font.size": 9,
-    "axes.labelsize": 9,
-    "legend.fontsize": 8,
-    "xtick.labelsize": 8,
-    "ytick.labelsize": 8,
+    "font.family": "serif",
+    "font.serif": ["Times New Roman", "Nimbus Roman", "DejaVu Serif"],
+    "mathtext.fontset": "stix",
+    "font.size": 11.5,
+    "axes.labelsize": 12.5,
+    "legend.fontsize": 10.5,
+    "xtick.labelsize": 11.0,
+    "ytick.labelsize": 11.0,
+    "axes.linewidth": 0.85,
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42,
     "figure.dpi": 300,
     "text.usetex": False,
 })
@@ -84,7 +90,7 @@ def main():
         with open(args.primitives) as f:
             primitives = json.load(f)
 
-    fig, axes = plt.subplots(1, 2, figsize=(7, 3.2))
+    fig, axes = plt.subplots(1, 2, figsize=(10.2, 3.8))
     ax_main, ax_res = axes
 
     for mode, files in [("intra", args.intra), ("inter", args.inter)]:
@@ -114,19 +120,26 @@ def main():
 
     ax_main.set_xscale("log")
     ax_main.set_yscale("log")
+    ax_main.set_ylim(0.082, 0.27)
+    ax_main.yaxis.set_major_locator(mticker.FixedLocator([0.09, 0.10, 0.12, 0.15, 0.20, 0.25]))
+    ax_main.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:.2f}"))
+    ax_main.yaxis.set_minor_locator(mticker.NullLocator())
     ax_main.set_xlabel("Message size (MB)")
     ax_main.set_ylabel("One-way transfer time (ms)")
     ax_main.legend(loc="upper left")
-    ax_main.grid(True, which="both", linestyle=":", linewidth=0.4)
+    ax_main.grid(True, which="major", linestyle="--", linewidth=0.5, alpha=0.45)
+    ax_main.spines["top"].set_visible(False)
+    ax_main.spines["right"].set_visible(False)
 
     ax_res.axhline(0, color="k", linewidth=0.6, linestyle="--")
     ax_res.set_xscale("log")
     ax_res.set_xlabel("Message size (MB)")
     ax_res.set_ylabel("Residual (%)")
     ax_res.legend()
-    ax_res.grid(True, which="both", linestyle=":", linewidth=0.4)
+    ax_res.grid(True, which="major", linestyle="--", linewidth=0.5, alpha=0.45)
+    ax_res.spines["top"].set_visible(False)
+    ax_res.spines["right"].set_visible(False)
 
-    fig.suptitle("Network Ping-Pong: Transfer Time vs. Message Size", fontsize=10)
     fig.tight_layout()
 
     out = Path(args.output)

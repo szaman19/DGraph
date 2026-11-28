@@ -24,17 +24,23 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 COLORS = {
-    "contiguous": "#1f77b4",
-    "clustered": "#2ca02c",
-    "random": "#d62728",
+    "contiguous": "#0072B2",
+    "clustered": "#009E73",
+    "random": "#D55E00",
 }
 plt.rcParams.update(
     {
-        "font.size": 9,
-        "axes.labelsize": 9,
-        "legend.fontsize": 8,
-        "xtick.labelsize": 8,
-        "ytick.labelsize": 8,
+        "font.family": "serif",
+        "font.serif": ["Times New Roman", "Nimbus Roman", "DejaVu Serif"],
+        "mathtext.fontset": "stix",
+        "font.size": 11.5,
+        "axes.labelsize": 12.5,
+        "legend.fontsize": 10.0,
+        "xtick.labelsize": 11.0,
+        "ytick.labelsize": 11.0,
+        "axes.linewidth": 0.85,
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
         "figure.dpi": 300,
         "text.usetex": False,
     }
@@ -118,7 +124,7 @@ def main():
         else "scatter_add_trials_seconds"
     )
 
-    fig, ax = plt.subplots(figsize=(5, 3.5))
+    fig, ax = plt.subplots(figsize=(5.4, 3.8))
 
     if args.fitted:
         with open(args.fitted) as f:
@@ -175,7 +181,6 @@ def main():
     )
     ax.set_xlabel("k (millions of rows gathered)")
     ax.set_ylabel(f"{op_label} time (ms)")
-    ax.set_title(f"Buffer-Copy Bandwidth: {op_label}", fontsize=9)
     ax.legend()
     ax.grid(True, which="both", linestyle=":", linewidth=0.4)
     fig.tight_layout()
