@@ -202,3 +202,19 @@ experiments/tmlr_baselines/slurm_logs/
 manuscript/
 *.err
 AGENT*_SUMMARY.md
+
+# Experiment outputs, generated figures, and Slurm sbatch scripts
+*.sbatch
+scripts/sbatch_dgraph.sh
+experiments/OGB-LSC/sbatch_rgcn_smoke.sh
+experiments/backend_comparison/data/
+experiments/backend_comparison/figures/
+experiments/cost_model_benchmarks/data_*/
+experiments/cost_model_benchmarks/figures_*/
+experiments/GraphCast/benchmark_results/
+experiments/GraphCast/figures/
+experiments/OGB/benchmark_results/
+experiments/OGB-LSC/benchmark_results*/
+experiments/OGB-LSC/figures/
+experiments/tmlr_baselines/results/
+experiments/tmlr_baselines/figures/
