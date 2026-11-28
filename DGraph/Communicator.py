@@ -37,7 +37,7 @@ class Communicator(CommunicatorBase):
         # TODO: Initialize the process group based on the backend
         # self.__backend_engine
         if backend == "nccl":
-            self.__backend_engine = NCCLBackendEngine()
+            self.__backend_engine = NCCLBackendEngine(**kwargs)
         elif backend == "mpi":
             from DGraph.distributed.mpi import MPIBackendEngine
 
@@ -45,7 +45,7 @@ class Communicator(CommunicatorBase):
         elif backend == "nvshmem":
             from DGraph.distributed.nvshmem import NVSHMEMBackendEngine
 
-            self.__backend_engine = NVSHMEMBackendEngine()
+            self.__backend_engine = NVSHMEMBackendEngine(**kwargs)
         else:
             raise NotImplementedError(f"Backend {backend} not implemented")
         Communicator._is_initialized = True
@@ -100,8 +100,16 @@ class Communicator(CommunicatorBase):
         self, size: Tuple[int, ...], dtype: torch.dtype, device: torch.device
     ) -> torch.Tensor:
         """Allocate a buffer suitable for this backend's communication model.
-        Default: torch.empty. NVSHMEM overrides with symmetric allocation."""
+        Default: torch.empty. One-sided backends may override."""
+        self.__check_init()
         return self.__backend_engine.allocate_buffer(size, dtype, device)
+
+    def ensure_workspace(self, min_bytes: int) -> None:
+        """Ensure any backend-managed symmetric workspace can hold at least min_bytes."""
+        self.__check_init()
+        fn = getattr(self.__backend_engine, "ensure_workspace", None)
+        if fn is not None:
+            fn(min_bytes)
 
     def scatter(self, *args, **kwargs) -> torch.Tensor:
         self.__check_init()
@@ -119,6 +127,7 @@ class Communicator(CommunicatorBase):
         recv_offsets: torch.Tensor,
         remote_offsets: Optional[torch.Tensor] = None,
     ) -> None:
+        self.__check_init()
         return self.__backend_engine.put(
             send_buffer,
             recv_buffer,
@@ -131,9 +140,17 @@ class Communicator(CommunicatorBase):
         self.__check_init()
         self.__backend_engine.barrier()
 
+    def finalize(self) -> None:
+        """Finalize the underlying communication backend."""
+        self.__check_init()
+        self.__backend_engine.finalize()
+        Communicator._is_initialized = False
+
     def destroy(self) -> None:
         """Destroys the process group and releases resources."""
         self.__check_init()
+        if hasattr(self.__backend_engine, "destroy"):
+            self.__backend_engine.destroy()
         Communicator._is_initialized = False
 
     def __check_init(self) -> None:

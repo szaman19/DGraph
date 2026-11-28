@@ -16,6 +16,7 @@ import torch
 from functools import partial
 import os.path as osp
 from DGraph import Communicator
+from DGraph.utils.TimingReport import TimingReport
 from Trainer import Trainer
 from config import SyntheticDatasetConfig
 import torch.distributed as dist
@@ -38,6 +39,7 @@ def main(
     author_rank_mapping_file: str = "",
     institution_rank_mapping_file: str = "",
     data_dir: str = f"{osp.dirname(osp.abspath(__file__))}/lsc_datasets/data/MAG240M",
+    embedding_dim: int = 128,
 ):
     """Main function to run DGraph experiments on OGB-LSC datasets.
 
@@ -89,6 +91,7 @@ def main(
             ),
             data_dir=data_dir,
             comm_plan_only=optimized_graph_structure,
+            embedding_dim=embedding_dim,
         )
     else:
         raise ValueError(f"Invalid dataset: {dataset}")
@@ -101,6 +104,8 @@ def main(
 
     comm.barrier()
     print(f"Running with {comm.get_world_size()} ranks. Rank: {comm.get_rank()}")
+
+    TimingReport.init(comm)
 
     graph_dataset = graph_dataset(comm=comm)
 

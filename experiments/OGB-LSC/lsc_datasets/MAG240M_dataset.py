@@ -13,11 +13,9 @@
 # SPDX-License-Identifier: (Apache-2.0)
 from ogb.lsc import MAG240MDataset
 import torch
+import contextlib
 from typing import Optional, Tuple
 
-from torch_sparse import SparseTensor
-import numpy as np
-from tqdm import tqdm
 import os.path as osp
 from DGraph.Communicator import Communicator
 from DGraph.distributed.nccl import NCCLGraphCommPlan, COO_to_NCCLCommPlan
@@ -28,30 +26,26 @@ from .distributed_graph_dataset import (
 )
 
 
-def get_col_slice(x, start_row_idx, end_row_idx, start_col_idx, end_col_idx):
-    """Obtained from:
-    https://github.com/snap-stanford/ogb/blob/master/examples/lsc/mag240m/rgnn.py
+@contextlib.contextmanager
+def _trust_local_torch_load():
+    """ogb.lsc.MAG240MDataset.__init__ calls torch.load(meta.pt / split_dict.pt)
+    without weights_only=False. PyTorch >=2.6 defaults weights_only to True,
+    which rejects the numpy-array pickles those files contain. They come
+    straight from the official OGB S3 bucket (see
+    download_mag240m_connectivity.py), so it's safe to disable that check for
+    this one call rather than patching the installed ogb package.
     """
-    outs = []
-    chunk = 100000
-    for i in tqdm(range(start_row_idx, end_row_idx, chunk)):
-        j = min(i + chunk, end_row_idx)
-        outs.append(x[i:j, start_col_idx:end_col_idx].copy())
-    return np.concatenate(outs, axis=0)
+    original_load = torch.load
 
+    def _patched_load(*args, **kwargs):
+        kwargs.setdefault("weights_only", False)
+        return original_load(*args, **kwargs)
 
-def save_col_slice(
-    x_src, x_dst, start_row_idx, end_row_idx, start_col_idx, end_col_idx
-):
-    """Obtained from:
-    https://github.com/snap-stanford/ogb/blob/master/examples/lsc/mag240m/rgnn.py
-    """
-    assert x_src.shape[0] == end_row_idx - start_row_idx
-    assert x_src.shape[1] == end_col_idx - start_col_idx
-    chunk, offset = 100000, start_row_idx
-    for i in tqdm(range(0, end_row_idx - start_row_idx, chunk)):
-        j = min(i + chunk, end_row_idx - start_row_idx)
-        x_dst[offset + i : offset + j, start_col_idx:end_col_idx] = x_src[i:j]
+    torch.load = _patched_load
+    try:
+        yield
+    finally:
+        torch.load = original_load
 
 
 def get_edge_mappings(src_indices, dst_indices, rank_mappings):
@@ -60,46 +54,6 @@ def get_edge_mappings(src_indices, dst_indices, rank_mappings):
     # Because that is the accumulation rank
     edge_mappings = rank_mappings[dst_indices]
     return edge_mappings
-
-
-def _generate_features_from_paper_features(
-    out: np.memmap,
-    num_nodes: int,
-    num_papers: int,
-    paper_feat: np.ndarray,
-    edge_index: np.ndarray,
-    num_features: int,
-):
-
-    row, col = torch.from_numpy(edge_index)
-    adj = SparseTensor(
-        row=row, col=col, sparse_sizes=(num_nodes, num_papers), is_sorted=True
-    )
-
-    dim_chunk_size = 64
-
-    for i in tqdm(range(0, num_features, dim_chunk_size)):
-        j = min(i + dim_chunk_size, num_features)
-        inputs = get_col_slice(
-            paper_feat,
-            start_row_idx=0,
-            end_row_idx=num_papers,
-            start_col_idx=i,
-            end_col_idx=j,
-        )
-        inputs = torch.from_numpy(inputs)
-        out_ = adj.matmul(inputs, reduce="mean").numpy()  # type: ignore
-        del inputs
-        save_col_slice(
-            x_src=out_,
-            x_dst=out,
-            start_row_idx=0,
-            end_row_idx=num_nodes,
-            start_col_idx=i,
-            end_col_idx=j,
-        )
-        del out_
-    out.flush()
 
 
 def load_or_generate_vertex_rank_mask(
@@ -125,17 +79,39 @@ class DGraph_MAG240M_Dataset(DistributedHeteroGraphDataset):
         author_rank_mappings: Optional[torch.Tensor] = None,
         institution_rank_mappings: Optional[torch.Tensor] = None,
         cached_comm_plans: Optional[str] = None,
+        embedding_dim: int = 128,
+        build_nccl_comm_plans: bool = True,
+        dtype: torch.dtype = torch.float32,
     ):
+        """
+        Args:
+            embedding_dim: Width of the synthetic paper/author/institution
+                features used in place of MAG240M's real 768-dim paper
+                features. This dataset only downloads real MAG240M
+                connectivity (edges/labels/splits) -- see
+                download_mag240m_connectivity.py -- and never touches the
+                ~187GB real node_feat.npy paper-feature matrix, so features
+                are always synthetic here regardless of this value.
+            build_nccl_comm_plans: Whether to load/generate the
+                NCCLEdgeConditionedGraphCommPlan set RGAT (RGAT.py) uses.
+                RGCN (RGCN.py) uses get_halo_comm_patterns() instead and
+                never touches these, so set this to False to skip a slow,
+                otherwise-wasted all_to_all-heavy construction pass over the
+                (uncached) real MAG240M paper-citation edge list (~1.3B
+                edges) -- this is what caused mag240m_benchmark.py
+                --model=rgcn to time out before doing any RGCN-relevant
+                work.
+        """
         rank = comm.get_rank()
         world_size = comm.get_world_size()
         self.comm = comm
-        self.dataset = MAG240MDataset(root=data_dir)
+        with _trust_local_torch_load():
+            self.dataset = MAG240MDataset(root=data_dir)
 
         num_papers = self.dataset.num_papers
         num_authors = self.dataset.num_authors
         num_institutions = self.dataset.num_institutions
-        # num_features = self.dataset.num_paper_features
-        num_features = 1
+        num_features = embedding_dim
         num_classes = self.dataset.num_classes
 
         self.train_mask = torch.from_numpy(self.dataset.get_idx_split("train")).long()
@@ -160,33 +136,18 @@ class DGraph_MAG240M_Dataset(DistributedHeteroGraphDataset):
         self.num_local_authors = num_local_authors
         self.num_local_institutions = num_local_institutions
 
-        self.generate_feature_data()
-
-        # paper_features = torch.from_numpy(self.dataset.paper_feat[local_papers_mask])
-        paper_features = torch.randn((num_local_papers, 1), dtype=torch.float32)
-
-        path = self.dataset.dir
-
-        # author_features = torch.from_numpy(
-        #     np.memmap(
-        #         filename=path + "/author_feat.npy",
-        #         mode="r",
-        #         dtype=np.float16,
-        #         shape=(num_authors, num_features),
-        #     )[local_authors_mask]
-        # )
-        # institution_features = torch.from_numpy(
-        #     np.memmap(
-        #         filename=path + "/institution_feat.npy",
-        #         mode="r",
-        #         dtype=np.float16,
-        #         shape=(num_institutions, num_features),
-        #     )[local_institutions_mask]
-        # )
-
-        author_features = torch.randn((num_local_authors, 1), dtype=torch.float32)
+        # Real MAG240M paper features (node_feat.npy, ~187GB, 768-dim) are not
+        # downloaded -- see download_mag240m_connectivity.py. Every node type
+        # gets synthetic embedding_dim-wide random features instead; edges,
+        # labels, and splits below are all real MAG240M connectivity.
+        paper_features = torch.randn(
+            (num_local_papers, embedding_dim), dtype=dtype
+        )
+        author_features = torch.randn(
+            (num_local_authors, embedding_dim), dtype=dtype
+        )
         institution_features = torch.randn(
-            (num_local_institutions, 1), dtype=torch.float32
+            (num_local_institutions, embedding_dim), dtype=dtype
         )
 
         labels = torch.from_numpy(self.dataset.paper_label).long()
@@ -234,6 +195,9 @@ class DGraph_MAG240M_Dataset(DistributedHeteroGraphDataset):
             institution_vertex_rank_mapping=institution_rank_mappings,
         )
 
+        if not build_nccl_comm_plans:
+            return
+
         if cached_comm_plans is not None:
             comm_plans = torch.load(cached_comm_plans)
             self.paper_2_paper_comm_plan = comm_plans["paper_2_paper_comm_plan"]
@@ -258,67 +222,6 @@ class DGraph_MAG240M_Dataset(DistributedHeteroGraphDataset):
                 self._load_comm_plans(f_name)
             else:
                 self._generate_comm_plans(f_name)
-
-    def generate_feature_data(self):
-        dataset = self.dataset
-        # This function emulates the author and institute features generation steps here
-        # https://github.com/snap-stanford/ogb/blob/61e9784ca76edeaa6e259ba0f836099608ff0586/examples/lsc/mag240m/rgnn.py#L82
-
-        # Generate author features
-        # Mag240M author features are generated from paper features
-        num_authors = dataset.num_authors
-        num_papers = dataset.num_papers
-        path = dataset.dir
-        paper_feat = dataset.paper_feat
-        rank = self.comm.get_rank()
-        # Only one rank must do this work
-        if rank == 0:
-            if not osp.exists(path + "/author_feat.npy"):
-                print("Generating author features")
-                author_feat = np.memmap(
-                    filename=path + "/author_feat.npy",
-                    mode="w+",
-                    dtype=np.float16,
-                    shape=(num_authors, self.num_features),
-                )
-                _generate_features_from_paper_features(
-                    out=author_feat,
-                    num_nodes=num_authors,
-                    num_papers=num_papers,
-                    paper_feat=paper_feat,
-                    edge_index=dataset.edge_index("author", "paper"),
-                    num_features=self.num_features,
-                )
-
-            if not osp.exists(path + "/institution_feat.npy"):
-                print("Generating institution features")
-                # Generate institution features
-                num_institutions = dataset.num_institutions
-                institution_feat = np.memmap(
-                    filename=path + "/institution_feat.npy",
-                    mode="w+",
-                    dtype=np.float16,
-                    shape=(num_institutions, self.num_features),
-                )
-                _generate_features_from_paper_features(
-                    out=institution_feat,
-                    num_nodes=num_authors,
-                    num_papers=num_institutions,
-                    paper_feat=paper_feat,
-                    edge_index=dataset.edge_index("author", "institution"),
-                    num_features=self.num_features,
-                )
-        self.comm.barrier()
-
-        # Make sure all ranks can see the generated files
-        if not osp.exists(path + "/author_feat.npy"):
-            raise FileNotFoundError("author_feat.npy not found")
-        if not osp.exists(path + "/institution_feat.npy"):
-            raise FileNotFoundError("institution_feat.npy not found")
-        self.comm.barrier()
-
-        print("Data processing complete")
-
 
 if __name__ == "__main__":
     import DGraph.Communicator as Comm

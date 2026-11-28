@@ -191,3 +191,14 @@ graph_cache
 *.npz
 *.sqlite
 *.csv
+
+# Raw datasets, partition caches, Slurm logs, and embedded Overleaf manuscript
+experiments/OGB/data/
+experiments/OGB-LSC/lsc_datasets/data/
+experiments/tmlr_baselines/partitions/
+experiments/GraphCast/partitions/
+slurm_logs/
+experiments/tmlr_baselines/slurm_logs/
+manuscript/
+*.err
+AGENT*_SUMMARY.md

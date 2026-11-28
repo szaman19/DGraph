@@ -1,0 +1,49 @@
+{
+  "backend": "mpi",
+  "world_size": 4,
+  "num_nodes": 1,
+  "N": 1000000,
+  "E": 20000000,
+  "seed": 42,
+  "results": [
+    {
+      "F": 32,
+      "halo_fwd_ms": 10.178131517022848,
+      "halo_bwd_ms": 10.461412835866213,
+      "halo_fwd_bwd_ms": 20.58760728687048,
+      "halo_fwd_bwd_p25_ms": 20.4061190597713,
+      "halo_fwd_bwd_p75_ms": 21.045185858383775,
+      "layer_fwd_bwd_ms": 21.94339083507657,
+      "layer_fwd_bwd_p25_ms": 21.63907722570002,
+      "layer_fwd_bwd_p75_ms": 22.327176295220852,
+      "total_send_mb_per_rank": 90.93780517578125,
+      "total_recv_mb_per_rank": 90.93780517578125
+    },
+    {
+      "F": 128,
+      "halo_fwd_ms": 12.393775396049023,
+      "halo_bwd_ms": 11.762459762394428,
+      "halo_fwd_bwd_ms": 24.23250675201416,
+      "halo_fwd_bwd_p25_ms": 23.812463972717524,
+      "halo_fwd_bwd_p75_ms": 24.461586493998766,
+      "layer_fwd_bwd_ms": 27.769356966018677,
+      "layer_fwd_bwd_p25_ms": 27.44341897778213,
+      "layer_fwd_bwd_p75_ms": 28.425470925867558,
+      "total_send_mb_per_rank": 363.751220703125,
+      "total_recv_mb_per_rank": 363.751220703125
+    },
+    {
+      "F": 512,
+      "halo_fwd_ms": 13.4252835996449,
+      "halo_bwd_ms": 14.587401412427425,
+      "halo_fwd_bwd_ms": 28.15454127267003,
+      "halo_fwd_bwd_p25_ms": 27.601787354797125,
+      "halo_fwd_bwd_p75_ms": 30.823075445368886,
+      "layer_fwd_bwd_ms": 41.029710322618484,
+      "layer_fwd_bwd_p25_ms": 40.76947784051299,
+      "layer_fwd_bwd_p75_ms": 41.54245718382299,
+      "total_send_mb_per_rank": 1455.0048828125,
+      "total_recv_mb_per_rank": 1455.0048828125
+    }
+  ]
+}

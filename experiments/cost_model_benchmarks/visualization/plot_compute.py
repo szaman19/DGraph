@@ -124,9 +124,20 @@ def plot_one_panel(ax, rows, sweep, fixed_val, model_type, primitives, color, ti
     ax.set_ylabel("Forward time (ms)")
     ax.set_title(title, fontsize=9)
     ax.set_xscale("log")
-    ax.set_yscale("log")
 
-    ax.legend()
+    all_y = np.concatenate([meds, fit * 1e3]) if fit is not None else meds
+    ymax = float(np.max(all_y))
+    ymin = float(np.min(all_y))
+    if ymax / max(ymin, 1e-9) >= 8.0:
+        # Non-linear (symlog) spacing anchored at 0 so multi-decade growth is
+        # legible without hiding the zero baseline.
+        linthresh = max(0.1, round(ymin, 1))
+        ax.set_yscale("symlog", linthresh=linthresh, linscale=0.6)
+        ax.set_ylim(bottom=0.0, top=ymax * 1.35)
+    else:
+        ax.set_ylim(bottom=0.0, top=ymax * 1.25)
+
+    ax.legend(loc="upper left")
     ax.grid(True, which="both", linestyle=":", linewidth=0.4)
 
 

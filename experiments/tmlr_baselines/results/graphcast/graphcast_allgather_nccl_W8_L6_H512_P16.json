@@ -1,0 +1,184 @@
+{
+  "benchmark": "graphcast_inference_compare",
+  "method": "allgather",
+  "backend": "nccl",
+  "world_size": 8,
+  "oom": false,
+  "oom_per_rank": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+  ],
+  "p50_ms": 107.42984008789062,
+  "p95_ms": 107.63213691711425,
+  "mean_ms": 107.4897087097168,
+  "std_ms": 0.2639117258631505,
+  "trials_ms": [
+    107.37884521484375,
+    107.4365463256836,
+    107.4040298461914,
+    107.376220703125,
+    107.38607788085938,
+    107.3703384399414,
+    107.42822265625,
+    107.41737365722656,
+    107.46685028076172,
+    107.50816345214844,
+    107.41299438476562,
+    107.39987182617188,
+    107.44380950927734,
+    107.4485092163086,
+    107.49190521240234,
+    107.487548828125,
+    107.58051300048828,
+    107.43145751953125,
+    107.31190490722656,
+    108.61299133300781
+  ],
+  "throughput_grid_pts_per_sec": 9664353.95557318,
+  "max_peak_memory_gb": 7.333777904510498,
+  "max_peak_memory_bytes": 7874584064,
+  "peak_memory_bytes_per_rank": [
+    7659638272,
+    7702042624,
+    7845925376,
+    7873896960,
+    7846610432,
+    7874584064,
+    7698343936,
+    7740851712
+  ],
+  "config": {
+    "method": "allgather",
+    "backend": "nccl",
+    "world_size": 8,
+    "mesh_level": 6,
+    "input_res": [
+      721,
+      1440
+    ],
+    "hidden_dim": 512,
+    "processor_layers": 16,
+    "input_dim_grid_nodes": 73,
+    "output_dim_grid_nodes": 73,
+    "dtype": "float32",
+    "warmup": 5,
+    "trials": 20,
+    "do_concat_trick": false,
+    "use_lat_lon_partitioning": true,
+    "seed": 42
+  },
+  "audit": {
+    "num_parameters": 35296329,
+    "mesh_edges": 327660,
+    "g2m_edges": 1618822,
+    "m2g_edges": 3114720,
+    "local_grid_nodes_rank0": 129420,
+    "local_mesh_nodes_rank0": 2992,
+    "local_mesh_edges_rank0": 23867,
+    "local_g2m_edges_rank0": 196139,
+    "local_m2g_edges_rank0": 388260,
+    "local_grid_nodes_per_rank": [
+      129420,
+      129780,
+      129420,
+      129780,
+      129420,
+      129780,
+      130139,
+      130501
+    ],
+    "local_mesh_nodes_per_rank": [
+      2992,
+      3044,
+      7183,
+      7259,
+      7186,
+      7262,
+      2992,
+      3044
+    ],
+    "local_mesh_edges_per_rank": [
+      23867,
+      24478,
+      57239,
+      58138,
+      57347,
+      58246,
+      23867,
+      24478
+    ],
+    "local_g2m_edges_per_rank": [
+      196139,
+      205906,
+      202589,
+      204703,
+      202664,
+      204778,
+      196138,
+      205905
+    ],
+    "local_m2g_edges_per_rank": [
+      388260,
+      389340,
+      388260,
+      389340,
+      388260,
+      389340,
+      390417,
+      391503
+    ],
+    "num_halo_g2m_rank0": 2259,
+    "num_halo_mesh_rank0": 348,
+    "num_halo_m2g_rank0": 194,
+    "allgather_max_local_grid": 130501,
+    "allgather_max_local_mesh": 7262
+  },
+  "metadata": {
+    "timestamp": "2026-11-27T20:37:48",
+    "hostname": "b3-13-s1-dgx-03-c03",
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 1,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 2,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 3,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      }
+    ],
+    "cuda_version": "13.0",
+    "pytorch_version": "2.13.0+cu130",
+    "nccl_version": "2.29.7",
+    "pyg_version": "2.8.1",
+    "physicsnemo_version": "2.3.0",
+    "slurm": {
+      "SLURM_JOB_ID": "239110",
+      "SLURM_NODELIST": "b3-13-s1-dgx-03-c03,b3-28-s1-dgx-03-c09",
+      "SLURM_NNODES": "2",
+      "SLURM_NTASKS": "2"
+    },
+    "git_commit": "e3ec0a7fb4ae3c65982cf768a598cbe02d76d20f"
+  }
+}

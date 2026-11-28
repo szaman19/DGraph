@@ -90,23 +90,74 @@ def human_count(n: int) -> str:
     return str(n)
 
 
+def _load_report(
+    dataset: str,
+    ws: int,
+    results_dir: str,
+    timers_dir: Optional[str] = None,
+    partition: str = "round_robin",
+    dtype: str = "fp32",
+    stat: str = "p50",
+) -> Optional[dict]:
+    if timers_dir is not None:
+        tpath = os.path.join(
+            timers_dir, f"dgraph_{dataset}_{partition}_W{ws}_{dtype}_timers.json"
+        )
+        if not os.path.exists(tpath):
+            return None
+        with open(tpath) as f:
+            payload = json.load(f)
+        if payload.get("oom"):
+            return None
+        key = f"{stat}_ms"
+        total = payload["timing"].get(key)
+        inner = payload.get("inner_timers_ms") or {}
+        if total is None or not inner:
+            return None
+        report = {"total-training-time": float(total)}
+        for k, v in inner.items():
+            if v.get(key) is not None:
+                report[k] = float(v[key])
+        return report
+
+    path = os.path.join(results_dir, f"ogbn_{dataset}-{ws}_timing_report.json")
+    if os.path.exists(path):
+        with open(path) as f:
+            return json.load(f)
+    return None
+
+
 def main(
     dataset: str = "products",
     node_count: Optional[int] = None,
     edge_count: Optional[int] = None,
     world_sizes: Sequence[int] = (1, 2, 4),
     out_name: Optional[str] = None,
+    fig_dir: Optional[str] = None,
+    refactored_from_ws: Optional[int] = None,
+    timers_dir: Optional[str] = None,
+    partition: str = "round_robin",
+    dtype: str = "fp32",
+    stat: str = "p50",
 ):
-    os.makedirs(FIG_DIR, exist_ok=True)
+    out_dir = fig_dir or FIG_DIR
+    os.makedirs(out_dir, exist_ok=True)
     world_sizes = list(world_sizes)
 
     reports = {}
     missing = []
     for ws in world_sizes:
-        path = os.path.join(RESULTS_DIR, f"ogbn_{dataset}-{ws}_timing_report.json")
-        if os.path.exists(path):
-            with open(path) as f:
-                reports[ws] = json.load(f)
+        rep = _load_report(
+            dataset=dataset,
+            ws=ws,
+            results_dir=RESULTS_DIR,
+            timers_dir=timers_dir,
+            partition=partition,
+            dtype=dtype,
+            stat=stat,
+        )
+        if rep is not None:
+            reports[ws] = rep
         else:
             missing.append(ws)
 
@@ -134,6 +185,14 @@ def main(
     # gaps in the sweep are visible rather than silently compressed away.
     all_x = np.arange(len(world_sizes))
     present_x = [world_sizes.index(ws) for ws in present_ws]
+    pre_idx = [
+        i for i, ws in enumerate(present_ws)
+        if refactored_from_ws is None or ws < refactored_from_ws
+    ]
+    post_idx = [
+        i for i, ws in enumerate(present_ws)
+        if refactored_from_ws is not None and ws >= refactored_from_ws
+    ]
 
     ax_scale.plot(
         all_x,
@@ -144,28 +203,84 @@ def main(
         label="Ideal Speedup",
         zorder=2,
     )
-    ax_scale.plot(
-        present_x,
-        speedup,
-        linestyle="-",
-        color=ACTUAL_COLOR,
-        marker="o",
-        markersize=7,
-        markeredgecolor="white",
-        markeredgewidth=1.0,
-        linewidth=2.0,
-        label="DGraph GCN",
-        zorder=3,
-    )
-    for xi, s, t in zip(present_x, speedup, total_time):
-        ax_scale.annotate(
-            f"{s:.2f}$\\times$\n({t:,.0f} ms)",
-            (xi, s),
-            textcoords="offset points",
-            xytext=(0, 10),
-            ha="center",
-            fontsize=11,
+    if pre_idx:
+        ax_scale.plot(
+            [present_x[i] for i in pre_idx],
+            speedup[pre_idx],
+            linestyle="-",
+            color=ACTUAL_COLOR,
+            marker="o",
+            markersize=7,
+            markeredgecolor="white",
+            markeredgewidth=1.0,
+            linewidth=2.0,
+            label="DGraph GCN",
+            zorder=3,
         )
+    y_top = max((world_sizes[-1] / baseline_ws), speedup.max() if len(speedup) else 1.0)
+    for i in pre_idx:
+        xi = present_x[i]
+        s = speedup[i]
+        t = total_time[i]
+        t_str = f"{t:.1f} ms" if t < 100 else f"{t:,.0f} ms"
+        if xi == 0 and y_top > 5:
+            ax_scale.annotate(
+                f"{s:.2f}$\\times$\n({t_str})",
+                (xi, s),
+                textcoords="offset points",
+                xytext=(2, 22),
+                ha="center",
+                va="bottom",
+                fontsize=9.5,
+                arrowprops=dict(arrowstyle="-", color="#666666", lw=0.8),
+            )
+        elif s < 1.8 and y_top > 5:
+            ax_scale.annotate(
+                f"{s:.2f}$\\times$\n({t_str})",
+                (xi, s),
+                textcoords="offset points",
+                xytext=(4, -4),
+                ha="center",
+                va="top",
+                fontsize=9.5,
+            )
+        else:
+            ax_scale.annotate(
+                f"{s:.2f}$\\times$\n({t_str})",
+                (xi, s),
+                textcoords="offset points",
+                xytext=(0, -8),
+                ha="center",
+                va="top",
+                fontsize=9.5,
+            )
+    if post_idx:
+        split_x = present_x[post_idx[0]] - 0.5
+        ax_scale.axvline(x=split_x, linestyle=":", color="#666666", linewidth=1.3, zorder=2)
+        for i in post_idx:
+            xi = present_x[i]
+            ws = present_ws[i]
+            t = total_time[i]
+            ax_scale.text(
+                xi + 0.15,
+                3.2,
+                f"W={ws}: {t:.1f} ms/step\n"
+                "(Precomputed-\n"
+                "TransposeSpMM;\n"
+                "refactored codebase,\n"
+                f"not comparable\nto W=1\u2013{present_ws[pre_idx[-1]]})",
+                ha="center",
+                va="center",
+                fontsize=7.8,
+                color="#1a1a1a",
+                bbox=dict(
+                    boxstyle="round,pad=0.3",
+                    facecolor="#f7f7f7",
+                    edgecolor="#666666",
+                    linewidth=0.9,
+                ),
+                zorder=4,
+            )
     for ws in missing:
         xi = world_sizes.index(ws)
         ideal_y = ws / baseline_ws
@@ -184,10 +299,10 @@ def main(
 
     ax_scale.set_xticks(all_x)
     ax_scale.set_xticklabels([str(ws) for ws in world_sizes])
+    ax_scale.set_xlim(-0.55, len(world_sizes) - (0.08 if post_idx else 0.45))
     ax_scale.set_xlabel("Number of GPUs")
     ax_scale.set_ylabel("Speedup")
     # ax_scale.set_title("(a) Training Time Scaling")
-    y_top = max((world_sizes[-1] / baseline_ws), speedup.max() if len(speedup) else 1.0)
     ax_scale.set_ylim(0, y_top * 1.25)
     ax_scale.grid(axis="y", color="#dddddd", linewidth=0.8, zorder=0)
     ax_scale.set_axisbelow(True)
@@ -197,23 +312,48 @@ def main(
 
     # ---- Panel (b): compute / communication breakdown ---------------------
     bar_width = 0.55
-    ax_break.bar(
-        present_x,
-        compute_time,
-        bar_width,
-        label="Compute",
-        color=COMPUTE_COLOR,
-        zorder=3,
-    )
-    ax_break.bar(
-        present_x,
-        comm_time,
-        bar_width,
-        bottom=compute_time,
-        label="Data Movement",
-        color=COMM_COLOR,
-        zorder=3,
-    )
+    if pre_idx:
+        ax_break.bar(
+            [present_x[i] for i in pre_idx],
+            compute_time[pre_idx],
+            bar_width,
+            label="Compute",
+            color=COMPUTE_COLOR,
+            zorder=3,
+        )
+        ax_break.bar(
+            [present_x[i] for i in pre_idx],
+            comm_time[pre_idx],
+            bar_width,
+            bottom=compute_time[pre_idx],
+            label="Data Movement",
+            color=COMM_COLOR,
+            zorder=3,
+        )
+    if post_idx:
+        ax_break.bar(
+            [present_x[i] for i in post_idx],
+            compute_time[post_idx],
+            bar_width,
+            color=COMPUTE_COLOR,
+            hatch="//",
+            edgecolor="white",
+            linewidth=0.8,
+            zorder=3,
+        )
+        ax_break.bar(
+            [present_x[i] for i in post_idx],
+            comm_time[post_idx],
+            bar_width,
+            bottom=compute_time[post_idx],
+            color=COMM_COLOR,
+            hatch="//",
+            edgecolor="white",
+            linewidth=0.8,
+            zorder=3,
+        )
+        split_x = present_x[post_idx[0]] - 0.5
+        ax_break.axvline(x=split_x, linestyle=":", color="#666666", linewidth=1.3, zorder=2)
 
     fwd_total = compute_time + comm_time
     for xi, m, ft in zip(present_x, comm_time, fwd_total):
@@ -225,6 +365,28 @@ def main(
             xytext=(0, 4),
             ha="center",
             fontsize=10.5,
+        )
+    if post_idx and pre_idx:
+        y_reg = fwd_total.max() * 1.03
+        ax_break.text(
+            1.4,
+            y_reg,
+            "Pre-refactor",
+            ha="center",
+            va="bottom",
+            fontsize=9.2,
+            style="italic",
+            color="#444444",
+        )
+        ax_break.text(
+            float(np.mean([present_x[i] for i in post_idx])),
+            y_reg,
+            "Refactored\nSpMM",
+            ha="center",
+            va="bottom",
+            fontsize=9.2,
+            style="italic",
+            color="#444444",
         )
     for ws in missing:
         xi = world_sizes.index(ws)
@@ -243,7 +405,7 @@ def main(
     ax_break.set_xlabel("Number of GPUs")
     ax_break.set_ylabel("Forward Pass Time (ms)")
     # ax_break.set_title("(b) Compute / Communication Breakdown")
-    ax_break.set_ylim(0, fwd_total.max() * 1.28 if len(fwd_total) else 1.0)
+    ax_break.set_ylim(0, fwd_total.max() * 1.42 if len(fwd_total) else 1.0)
     ax_break.grid(axis="y", color="#dddddd", linewidth=0.8, zorder=0)
     ax_break.set_axisbelow(True)
     ax_break.spines["top"].set_visible(False)
@@ -253,10 +415,11 @@ def main(
         facecolor="white",
         edgecolor="none",
         framealpha=0.9,
-        loc="upper right",
+        loc="upper center",
+        ncol=2,
         fontsize=11,
         handlelength=1.4,
-        borderpad=0.4,
+        borderpad=0.35,
     )
 
     display_name = DATASET_DISPLAY_NAME.get(dataset, f"OGB-{dataset.capitalize()}")
@@ -274,8 +437,8 @@ def main(
     fig.tight_layout()
 
     stem = out_name or f"{dataset}_scaling_breakdown"
-    png_path = os.path.join(FIG_DIR, f"{stem}.png")
-    pdf_path = os.path.join(FIG_DIR, f"{stem}.pdf")
+    png_path = os.path.join(out_dir, f"{stem}.png")
+    pdf_path = os.path.join(out_dir, f"{stem}.pdf")
     fig.savefig(png_path, dpi=300, bbox_inches="tight")
     fig.savefig(pdf_path, bbox_inches="tight")
     print(f"Saved {png_path}")

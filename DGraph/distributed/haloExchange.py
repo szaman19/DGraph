@@ -49,7 +49,8 @@ class HaloExchangeImpl(Function):
             dtype=send_buffer.dtype,
             device=send_buffer.device,
         )
-        # TODO: complete
+        if comm_pattern.world_size == 1:
+            return recv_buffer
         send_offsets = comm_pattern.send_offset
         recv_offsets = comm_pattern.recv_offset
         put_forward_remote_offset = comm_pattern.put_forward_remote_offset
@@ -74,6 +75,8 @@ class HaloExchangeImpl(Function):
             dtype=grad_recv_buffer.dtype,
             device=grad_recv_buffer.device,
         )
+        if ctx.comm_pattern.world_size == 1:
+            return grad_input_tensor, None, None
         send_offsets = ctx.comm_pattern.send_offset
         recv_offsets = ctx.comm_pattern.recv_offset
         put_backward_remote_offset = ctx.comm_pattern.put_backward_remote_offset

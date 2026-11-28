@@ -14,14 +14,17 @@
 import pytest
 import torch.distributed as dist
 
-import DGraph.Communicator as Comm
+from DGraph.Communicator import Communicator
 import torch
 
 
 @pytest.fixture(scope="module")
 def init_nvshmem_backend():
+    pytest.importorskip("torch_nvshmem_p2p")
+    if not torch.cuda.is_available():
+        pytest.skip("NVSHMEM backend tests require CUDA GPUs")
 
-    comm = Comm.Communicator.init_process_group("nvshmem")
+    comm = Communicator("nvshmem")
     return comm
 
 
@@ -107,7 +110,7 @@ def test_nvshmem_backend_dist_init(init_nvshmem_backend):
 
 
 def test_nvshmem_backend_gather(init_nvshmem_backend, setup_gather_data):
-    comm: Comm.Communicator = init_nvshmem_backend
+    comm: Communicator = init_nvshmem_backend
     all_rank_input_data, all_edge_coo, rank_mappings, all_rank_output = (
         setup_gather_data
     )

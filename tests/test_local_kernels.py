@@ -23,6 +23,7 @@ def test_local_kernel_submodule_import():
         pytest.fail(f"Failed to import torch_local: {e}")
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA GPU")
 def test_optimized_local_gather():
     try:
         from DGraph.torch_local import local_masked_gather
@@ -69,6 +70,7 @@ def test_optimized_local_gather():
     ), "Optimized local gather failed"
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA GPU")
 def test_optimized_scatter_gather():
     try:
         from DGraph.torch_local import local_masked_scatter_gather
@@ -110,6 +112,7 @@ def test_optimized_scatter_gather():
     ), "Optimized local scatter-gather failed"
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA GPU")
 def test_optimized_scatter_add_gather():
     try:
         from DGraph.torch_local import local_masked_scatter_add_gather

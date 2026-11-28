@@ -11,6 +11,7 @@
 # https://github.com/LBANN and https://github.com/LLNL/LBANN.
 #
 # SPDX-License-Identifier: (Apache-2.0)
+from typing import Optional
 import numpy as np
 import torch
 from torch import Tensor
@@ -323,6 +324,45 @@ class DistributedGraphCastGraphGenerator:
         return grid_partitioning
 
     @staticmethod
+    def get_lat_lon_mesh_grid_partition(
+        mesh_vertices: np.ndarray | Tensor,
+        lat_lon_grid_flat: Tensor,
+        world_size: int,
+    ) -> tuple[Tensor, Tensor]:
+        """Partition both mesh and grid vertices into balanced equal-angle (lat, lon) boxes.
+
+        For ``W >= 4`` even (e.g., 4, 8), uses ``2 x (W // 2)`` boxes across the equator
+        (``1 x 2`` for ``W=2``, ``1 x 1`` for ``W=1``), keeping grid, mesh, and bipartite
+        edge counts balanced within a few percent across all ranks.
+        """
+        mesh_xyz = torch.as_tensor(mesh_vertices, dtype=torch.float64)
+        norms = torch.linalg.norm(mesh_xyz, dim=1, keepdim=True).clamp_min(1e-12)
+        unit = mesh_xyz / norms
+        mesh_lat = torch.rad2deg(torch.asin(unit[:, 2].clamp(-1.0, 1.0)))
+        mesh_lon = torch.rad2deg(torch.atan2(unit[:, 1], unit[:, 0])) % 360.0
+
+        grid_deg = lat_lon_grid_flat.to(torch.float64)
+        grid_lat = grid_deg[:, 0]
+        grid_lon = grid_deg[:, 1] % 360.0
+
+        if world_size == 1:
+            return (
+                torch.zeros(mesh_xyz.size(0), dtype=torch.long),
+                torch.zeros(grid_deg.size(0), dtype=torch.long),
+            )
+
+        lat_chunks = 2 if (world_size >= 4 and world_size % 2 == 0) else 1
+        lon_chunks = world_size // lat_chunks
+        assert lat_chunks * lon_chunks == world_size
+
+        def _assign(lat: Tensor, lon: Tensor) -> Tensor:
+            lat_bin = ((lat >= 0.0).long() if lat_chunks == 2 else torch.zeros_like(lat, dtype=torch.long))
+            lon_bin = torch.clamp((lon * lon_chunks / 360.0).long(), 0, lon_chunks - 1)
+            return lat_bin * lon_chunks + lon_bin
+
+        return _assign(mesh_lat, mesh_lon), _assign(grid_lat, grid_lon)
+
+    @staticmethod
     def _renumber_by_rank(rank_placement: torch.Tensor):
         """Sort vertices by rank so each rank owns a contiguous numbering range.
 
@@ -406,7 +446,12 @@ class DistributedGraphCastGraphGenerator:
             lat_lon_grid_flat, self.mesh_vertices, self.mesh_faces
         )
 
-    def get_grid2mesh_graph(self, mesh_graph_dict: dict, mesh2grid_raw: tuple = None):
+    def get_grid2mesh_graph(
+        self,
+        mesh_graph_dict: dict,
+        mesh2grid_raw: tuple = None,
+        grid_vertex_rank_placement: Optional[torch.Tensor] = None,
+    ):
         """Get the grid2mesh bipartite graph, renumbered into per-rank-contiguous order.
 
         Each grid vertex is assigned to the rank holding the plurality of its
@@ -438,15 +483,21 @@ class DistributedGraphCastGraphGenerator:
         _, m2g_src_mesh_indices, m2g_dst_grid_indices = mesh2grid_raw
 
         num_grid = lat_lon_grid_flat.shape[0]
-        grid_vertex_rank_placement = self.get_grid_vertex_partition(
-            num_grid=num_grid,
-            mesh_vertex_rank_placement=original_mesh_rank_placement,
-            grid2mesh_grid_src_indices=src_grid_indices,
-            grid2mesh_mesh_dst_indices=dst_mesh_indices,
-            mesh2grid_mesh_src_indices=m2g_src_mesh_indices,
-            mesh2grid_grid_dst_indices=m2g_dst_grid_indices,
-            world_size=self.world_size,
-        )
+        if grid_vertex_rank_placement is None:
+            grid_vertex_rank_placement = self.get_grid_vertex_partition(
+                num_grid=num_grid,
+                mesh_vertex_rank_placement=original_mesh_rank_placement,
+                grid2mesh_grid_src_indices=src_grid_indices,
+                grid2mesh_mesh_dst_indices=dst_mesh_indices,
+                mesh2grid_mesh_src_indices=m2g_src_mesh_indices,
+                mesh2grid_grid_dst_indices=m2g_dst_grid_indices,
+                world_size=self.world_size,
+            )
+        else:
+            grid_vertex_rank_placement = grid_vertex_rank_placement.view(-1).long()
+            assert grid_vertex_rank_placement.numel() == num_grid, (
+                f"Expected {num_grid} grid rank placements, got {grid_vertex_rank_placement.numel()}"
+            )
         continuous_grid_mapping, renumbered_grid, inverse_grid_renumbering = (
             self._renumber_by_rank(grid_vertex_rank_placement)
         )
@@ -490,7 +541,9 @@ class DistributedGraphCastGraphGenerator:
         return mesh2grid_graph_dict
 
     def get_graphcast_graph(
-        self, mesh_vertex_rank_placement: torch.Tensor
+        self,
+        mesh_vertex_rank_placement: torch.Tensor,
+        grid_vertex_rank_placement: Optional[torch.Tensor] = None,
     ) -> DistributedGraphCastGraph:
         """Get the distributed graphcast graph.
 
@@ -524,7 +577,11 @@ class DistributedGraphCastGraphGenerator:
         # themselves), so the mesh2grid nearest-neighbor search isn't repeated.
         mesh2grid_raw = self._get_raw_mesh2grid_edges()
 
-        grid2mesh_graph = self.get_grid2mesh_graph(mesh_graph, mesh2grid_raw=mesh2grid_raw)
+        grid2mesh_graph = self.get_grid2mesh_graph(
+            mesh_graph,
+            mesh2grid_raw=mesh2grid_raw,
+            grid_vertex_rank_placement=grid_vertex_rank_placement,
+        )
         grid_vertex_rank_placement = grid2mesh_graph["grid_vertex_rank_placement"]
         inverse_grid_renumbering = grid2mesh_graph["inverse_grid_renumbering"]
         # renumbered_grid maps rank-sorted slot -> original grid id. Selecting the

@@ -89,10 +89,14 @@ def create_graph(
     to_bidirected: bool = True,
 ):
     if to_bidirected:
-        _src_indices = torch.cat([src_indices, dst_indices])
-        _dst_indices = torch.cat([dst_indices, src_indices])
-        src_indices = _src_indices
-        dst_indices = _dst_indices
+        _src_indices = torch.cat([src_indices, dst_indices]).long()
+        _dst_indices = torch.cat([dst_indices, src_indices]).long()
+        num_nodes = pos.size(0)
+        # Coalesce duplicate directed edges (e.g., faces_to_edges already emits both directions).
+        edge_keys = _src_indices * num_nodes + _dst_indices
+        unique_keys = torch.unique(edge_keys)
+        src_indices = unique_keys // num_nodes
+        dst_indices = unique_keys % num_nodes
 
     src_pos = pos[src_indices.long()]
     dst_pos = pos[dst_indices.long()]

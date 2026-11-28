@@ -1,0 +1,179 @@
+{
+  "backend": "nvshmem",
+  "mode": "inter",
+  "transport": "NVL72 MNNVL",
+  "nodes": [
+    "b1-18-s1-dgx-01-c08",
+    "b1-32-s1-dgx-01-c13"
+  ],
+  "measurements": [
+    {
+      "message_bytes": 64,
+      "one_way_median_us": 16.53599925339222,
+      "one_way_p25_us": 15.996000729501247,
+      "one_way_p75_us": 17.791999503970146,
+      "one_way_mean_us": 17.246880009770393,
+      "bw_gbps": 0.0038703436677327467
+    },
+    {
+      "message_bytes": 128,
+      "one_way_median_us": 16.51199907064438,
+      "one_way_p25_us": 15.887999907135963,
+      "one_way_p75_us": 18.248000647872686,
+      "one_way_mean_us": 17.2948800586164,
+      "bw_gbps": 0.00775193842080351
+    },
+    {
+      "message_bytes": 256,
+      "one_way_median_us": 16.095999628305435,
+      "one_way_p25_us": 15.787999611347914,
+      "one_way_p75_us": 17.040000297129154,
+      "one_way_mean_us": 16.920960005372763,
+      "bw_gbps": 0.01590457293188639
+    },
+    {
+      "message_bytes": 512,
+      "one_way_median_us": 15.928000211715698,
+      "one_way_p25_us": 15.440000221133232,
+      "one_way_p75_us": 16.43600035458803,
+      "one_way_mean_us": 16.14896002225578,
+      "bw_gbps": 0.03214465050191317
+    },
+    {
+      "message_bytes": 1024,
+      "one_way_median_us": 16.095999628305435,
+      "one_way_p25_us": 15.787999611347914,
+      "one_way_p75_us": 16.579999588429928,
+      "one_way_mean_us": 16.468319976702332,
+      "bw_gbps": 0.06361829172754556
+    },
+    {
+      "message_bytes": 2048,
+      "one_way_median_us": 16.18400029838085,
+      "one_way_p25_us": 15.552000142633915,
+      "one_way_p75_us": 16.656000167131424,
+      "one_way_mean_us": 16.322079990059137,
+      "bw_gbps": 0.12654473320819792
+    },
+    {
+      "message_bytes": 4096,
+      "one_way_median_us": 16.032000072300434,
+      "one_way_p25_us": 15.623999759554863,
+      "one_way_p75_us": 16.555999405682087,
+      "one_way_mean_us": 16.383359981700778,
+      "bw_gbps": 0.2554890208038943
+    },
+    {
+      "message_bytes": 8192,
+      "one_way_median_us": 16.43200032413006,
+      "one_way_p25_us": 15.835999511182308,
+      "one_way_p75_us": 17.011999152600765,
+      "one_way_mean_us": 16.506719943135977,
+      "bw_gbps": 0.49853942541433716
+    },
+    {
+      "message_bytes": 16384,
+      "one_way_median_us": 16.607999801635742,
+      "one_way_p25_us": 16.143999993801117,
+      "one_way_p75_us": 17.07599963992834,
+      "one_way_mean_us": 16.72624002210796,
+      "bw_gbps": 0.9865125358675837
+    },
+    {
+      "message_bytes": 32768,
+      "one_way_median_us": 16.53599925339222,
+      "one_way_p25_us": 16.019999515265226,
+      "one_way_p75_us": 17.172000370919704,
+      "one_way_mean_us": 16.74015994183719,
+      "bw_gbps": 1.9816159578791663
+    },
+    {
+      "message_bytes": 65536,
+      "one_way_median_us": 16.263999976217747,
+      "one_way_p25_us": 15.867999754846096,
+      "one_way_p75_us": 16.932000406086445,
+      "one_way_mean_us": 16.562400003895164,
+      "bw_gbps": 4.029513040815968
+    },
+    {
+      "message_bytes": 131072,
+      "one_way_median_us": 16.736000776290894,
+      "one_way_p25_us": 16.26399951055646,
+      "one_way_p75_us": 17.220000736415386,
+      "one_way_mean_us": 16.807520035654306,
+      "bw_gbps": 7.831739598487803
+    },
+    {
+      "message_bytes": 262144,
+      "one_way_median_us": 16.64000004529953,
+      "one_way_p25_us": 16.059999354183674,
+      "one_way_p75_us": 17.136000096797943,
+      "one_way_mean_us": 16.707680011168122,
+      "bw_gbps": 15.753846110959028
+    },
+    {
+      "message_bytes": 524288,
+      "one_way_median_us": 16.888000071048737,
+      "one_way_p25_us": 16.476000659167767,
+      "one_way_p75_us": 17.416000366210938,
+      "one_way_mean_us": 17.004159949719906,
+      "bw_gbps": 31.045002237937698
+    },
+    {
+      "message_bytes": 1048576,
+      "one_way_median_us": 17.319999635219574,
+      "one_way_p25_us": 16.688000410795212,
+      "one_way_p75_us": 17.855999991297722,
+      "one_way_mean_us": 17.36224003136158,
+      "bw_gbps": 60.541340766991695
+    },
+    {
+      "message_bytes": 2097152,
+      "one_way_median_us": 18.09599995613098,
+      "one_way_p25_us": 17.55599956959486,
+      "one_way_p75_us": 18.555999733507633,
+      "one_way_mean_us": 18.35695993155241,
+      "bw_gbps": 115.89036279199804
+    },
+    {
+      "message_bytes": 4194304,
+      "one_way_median_us": 22.495999932289124,
+      "one_way_p25_us": 21.876000799238682,
+      "one_way_p75_us": 23.056000471115112,
+      "one_way_mean_us": 22.759840060025454,
+      "bw_gbps": 186.44665774468646
+    },
+    {
+      "message_bytes": 8388608,
+      "one_way_median_us": 28.648000210523605,
+      "one_way_p25_us": 27.81999995931983,
+      "one_way_p75_us": 29.31599970906973,
+      "one_way_mean_us": 28.35407990962267,
+      "bw_gbps": 292.8165295432564
+    },
+    {
+      "message_bytes": 16777216,
+      "one_way_median_us": 41.07999987900257,
+      "one_way_p25_us": 40.443998761475086,
+      "one_way_p75_us": 41.60800017416477,
+      "one_way_mean_us": 40.90751990675926,
+      "bw_gbps": 408.40350655831975
+    },
+    {
+      "message_bytes": 33554432,
+      "one_way_median_us": 63.59200179576874,
+      "one_way_p25_us": 61.27200089395046,
+      "one_way_p75_us": 64.82399813830853,
+      "one_way_mean_us": 63.155840300023556,
+      "bw_gbps": 527.6517651978152
+    },
+    {
+      "message_bytes": 67108864,
+      "one_way_median_us": 108.62400010228157,
+      "one_way_p25_us": 107.93600231409073,
+      "one_way_p75_us": 109.28399860858917,
+      "one_way_mean_us": 108.82016010582447,
+      "bw_gbps": 617.8088077847395
+    }
+  ]
+}

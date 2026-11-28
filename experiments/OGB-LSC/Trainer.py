@@ -13,6 +13,7 @@
 # SPDX-License-Identifier: (Apache-2.0)
 import torch
 from RGAT import CommAwareRGAT
+from RGCN import CommAwareRGCN
 from config import ModelConfig, TrainingConfig
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
@@ -58,16 +59,28 @@ class Trainer:
         num_gpus = torch.cuda.device_count()
         torch.cuda.set_device(rank % num_gpus)
         self.device = torch.device("cuda")
-        self.model = CommAwareRGAT(
-            in_channels=self.dataset.num_features,
-            out_channels=self.dataset.num_classes,
-            num_relations=self.dataset.num_relations,
-            hidden_channels=self.model_config.hidden_channels,
-            num_layers=self.model_config.num_layers,
-            heads=self.model_config.heads,
-            comm=comm,
-            dropout=self.model_config.dropout,
-        ).to(self.device)
+        assert self.model_config.model_type in ("rgat", "rgcn")
+        if self.model_config.model_type == "rgat":
+            self.model = CommAwareRGAT(
+                in_channels=self.dataset.num_features,
+                out_channels=self.dataset.num_classes,
+                num_relations=self.dataset.num_relations,
+                hidden_channels=self.model_config.hidden_channels,
+                num_layers=self.model_config.num_layers,
+                heads=self.model_config.heads,
+                comm=comm,
+                dropout=self.model_config.dropout,
+            ).to(self.device)
+        else:
+            self.model = CommAwareRGCN(
+                in_channels=self.dataset.num_features,
+                out_channels=self.dataset.num_classes,
+                num_relations=self.dataset.num_relations,
+                hidden_channels=self.model_config.hidden_channels,
+                num_layers=self.model_config.num_layers,
+                comm=comm,
+                dropout=self.model_config.dropout,
+            ).to(self.device)
         # Enable unused-parameter detection only if requested (reduces sync errors with moderate overhead)
         ddp_find_unused = bool(int(os.getenv("RGAT_DDP_FIND_UNUSED", "0")))
         self.model = DDP(
@@ -87,7 +100,10 @@ class Trainer:
         self.model.train()
 
         xs, _, edge_type, _ = self.dataset[0]
-        comm_plans = self.dataset.get_NCCL_comm_plans()
+        if self.model_config.model_type == "rgat":
+            comm_plans = self.dataset.get_NCCL_comm_plans()
+        else:
+            comm_plans = self.dataset.get_halo_comm_patterns()
 
         # Fetch once; masks/targets are static across epochs
         train_mask = self.dataset.get_mask("train")
@@ -110,17 +126,18 @@ class Trainer:
             f"Current memory usage before training: {torch.cuda.memory_allocated() / 1e9:.2f} GB"
         )
 
-        for plan in comm_plans:
-            source_plan = plan.source_graph_plan
-            dest_plan = plan.dest_graph_plan
-            assert (
-                dest_plan is not None
-            ), "Destination plan should not be None for NCCL communication"
-            source_memory = source_plan.memory_usage(unit="GB")["gpu"]
-            dest_memory = dest_plan.memory_usage(unit="GB")["gpu"]
-            print_on_rank_zero(
-                f"Comm Plan - Source Memory: {source_memory:.2f} GB, Destination Memory: {dest_memory:.2f} GB"
-            )
+        if self.model_config.model_type == "rgat":
+            for plan in comm_plans:
+                source_plan = plan.source_graph_plan
+                dest_plan = plan.dest_graph_plan
+                assert (
+                    dest_plan is not None
+                ), "Destination plan should not be None for NCCL communication"
+                source_memory = source_plan.memory_usage(unit="GB")["gpu"]
+                dest_memory = dest_plan.memory_usage(unit="GB")["gpu"]
+                print_on_rank_zero(
+                    f"Comm Plan - Source Memory: {source_memory:.2f} GB, Destination Memory: {dest_memory:.2f} GB"
+                )
 
         loss = torch.tensor([0.0]).to(self.device)
 
@@ -156,7 +173,10 @@ class Trainer:
         self.model.eval()
 
         xs, _, edge_type, _ = self.dataset[0]
-        comm_plans = self.dataset.get_NCCL_comm_plans()
+        if self.model_config.model_type == "rgat":
+            comm_plans = self.dataset.get_NCCL_comm_plans()
+        else:
+            comm_plans = self.dataset.get_halo_comm_patterns()
         out = self.model(xs, edge_type, comm_plans)
 
         y_pred = out.argmax(dim=-1, keepdim=True).cpu().numpy()

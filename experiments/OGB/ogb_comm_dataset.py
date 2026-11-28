@@ -21,7 +21,10 @@ torch.load = _weights_only_false_load
 from ogb.nodeproppred import NodePropPredDataset
 from DGraph.Communicator import CommunicatorBase
 from DGraph.distributed import CommunicationPattern, build_communication_pattern
-from DGraph.data.graph import get_round_robin_node_rank_map
+from DGraph.data.graph import (
+    get_block_node_rank_map,
+    get_round_robin_node_rank_map,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -76,6 +79,8 @@ class DGraphOGBDataset(Dataset):
         node_rank_placement: Optional[torch.Tensor] = None,
         root_dir: Optional[str] = None,
         feature_dim: Optional[int] = None,
+        partition: str = "round_robin",
+        cache_dir: Optional[str] = None,
         *args,
         **kwargs,
     ) -> None:
@@ -153,15 +158,37 @@ class DGraphOGBDataset(Dataset):
         _log(f"tensors wrapped (num_nodes={num_nodes}, edge_index={tuple(edge_index.shape)})")
 
         if node_rank_placement is None:
-            node_rank_placement = get_round_robin_node_rank_map(
-                num_nodes, self.world_size
-            )
-        _log("node_rank_placement ready; building communication pattern ...")
+            if partition == "round_robin":
+                node_rank_placement = get_round_robin_node_rank_map(
+                    num_nodes, self.world_size
+                )
+            elif partition == "block":
+                node_rank_placement = get_block_node_rank_map(
+                    num_nodes, self.world_size
+                )
+            else:
+                raise ValueError(
+                    f"Unsupported partition '{partition}'. Choose 'round_robin' or 'block'."
+                )
+        _log(f"node_rank_placement ({partition}) ready; building/loading communication pattern ...")
 
-        self.comm_pattern = generate_communication_pattern(
-            edge_index, node_rank_placement, self.rank, self.world_size
-        )
-        _log("communication pattern built")
+        cache_path = None
+        if cache_dir is not None:
+            os.makedirs(cache_dir, exist_ok=True)
+            cache_path = os.path.join(
+                cache_dir,
+                f"{dname}_{partition}_rank{self.rank}_of_{self.world_size}_comm_pattern.pt",
+            )
+        if cache_path is not None and os.path.exists(cache_path):
+            self.comm_pattern = torch.load(cache_path, weights_only=False)
+            _log(f"loaded cached communication pattern from {cache_path}")
+        else:
+            self.comm_pattern = generate_communication_pattern(
+                edge_index, node_rank_placement, self.rank, self.world_size
+            )
+            if cache_path is not None:
+                torch.save(self.comm_pattern, cache_path)
+            _log("communication pattern built")
 
         local_nodes = node_rank_placement == self.rank
         local_node_features = node_features[local_nodes, :]

@@ -60,8 +60,12 @@ class NCCLBackendEngine(BackendEngine):
                 NCCLBackendEngine._world_size % ranks_per_graph == 0
             ), "Invalid ranks per partition"
             NCCLBackendEngine._ranks_per_partition = ranks_per_graph
-        NCCLBackendEngine._partition_rank = NCCLBackendEngine._rank % ranks_per_graph
-        NCCLBackendEngine._partition_id = NCCLBackendEngine._rank // ranks_per_graph
+        NCCLBackendEngine._partition_rank = (
+            NCCLBackendEngine._rank % NCCLBackendEngine._ranks_per_partition
+        )
+        NCCLBackendEngine._partition_id = (
+            NCCLBackendEngine._rank // NCCLBackendEngine._ranks_per_partition
+        )
 
     @staticmethod
     def get_rank() -> int:

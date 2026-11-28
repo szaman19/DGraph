@@ -11,18 +11,22 @@
 # https://github.com/LBANN and https://github.com/LLNL/LBANN.
 #
 # SPDX-License-Identifier: (Apache-2.0)
+import os
 import pytest
 import torch.distributed as dist
 
-import DGraph.Communicator as Comm
+from DGraph.Communicator import Communicator
 import torch
 
 
 @pytest.fixture(scope="module")
 def init_nccl_backend():
-    dist.init_process_group(backend="nccl")
+    if not torch.cuda.is_available() or "RANK" not in os.environ or "WORLD_SIZE" not in os.environ:
+        pytest.skip("NCCL backend tests require torchrun with CUDA GPUs")
+    if not dist.is_initialized():
+        dist.init_process_group(backend="nccl")
 
-    comm = Comm.Communicator.init_process_group("nccl")
+    comm = Communicator("nccl")
 
     return comm
 
@@ -375,7 +379,7 @@ def test_nccl_backend_gather_assymetric(setup_unbalanced_gather_data):
 
 
 def test_nccl_backend_scatter(init_nccl_backend, setup_scatter_data):
-    comm: Comm.Communicator = init_nccl_backend
+    comm: Communicator = init_nccl_backend
     all_rank_input_data, all_rank_indices, rank_mappings, all_rank_output = (
         setup_scatter_data
     )
@@ -406,7 +410,7 @@ def test_nccl_backend_scatter(init_nccl_backend, setup_scatter_data):
 
 
 def test_nccl_backend_gather_comm_plan(init_nccl_backend, setup_comm_plan):
-    comm: Comm.Communicator = init_nccl_backend
+    comm: Communicator = init_nccl_backend
     plan = setup_comm_plan
     rank = comm.get_rank()
     world_size = comm.get_world_size()

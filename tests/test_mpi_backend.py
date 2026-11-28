@@ -1,19 +1,18 @@
+import os
 import pytest
-import DGraph.Communicator as Comm
+from DGraph.Communicator import Communicator
 import torch
 
 
 @pytest.fixture(scope="module")
 def init_mpi_backend():
-    import os
+    pytest.importorskip("mpi4py")
+    if not any(k in os.environ for k in ("OMPI_COMM_WORLD_SIZE", "PMI_SIZE", "PMIX_SIZE", "SLURM_NTASKS")):
+        pytest.skip("MPI backend tests require launching under mpirun/srun")
 
-    # Once HPCLauncher is available, the following lines can be removed - S.Z
-    os.environ["MASTER_ADDR"] = "localhost"
-    os.environ["MASTER_PORT"] = "29500"  # Random port
-    # We are only testing the MPI backend, the Torch Dist does not need to be
-    # in sync with the MPI backend for this test. So we can skip the NCCL assert
-    # Communicator with MPI store would make this a non-issue - S.Z
-    comm = Comm.Communicator.init_process_group("mpi", SKIP_NCCL_ASSERT=True)
+    os.environ.setdefault("MASTER_ADDR", "localhost")
+    os.environ.setdefault("MASTER_PORT", "29500")
+    comm = Communicator("mpi", SKIP_NCCL_ASSERT=True)
     return comm
 
 

@@ -1,0 +1,113 @@
+{
+  "method": "cagnet1d",
+  "dataset": "papers100M",
+  "partition": "round_robin",
+  "partition_sha256": "eb20be5fa19a519a",
+  "world_size": 4,
+  "dtype": "fp16",
+  "hidden_dims": 128,
+  "num_layers": 3,
+  "in_dim": 128,
+  "num_classes": 172,
+  "num_nodes": 111059956,
+  "normalize_adj": false,
+  "loss_mode": "ce",
+  "warmup": 5,
+  "trials": 20,
+  "inner_timers": false,
+  "comm_bytes_per_step": 127941069312.0,
+  "comm_mb_per_step": 122014.11181640625,
+  "comm_bytes_per_rank": [
+    127941069312,
+    127941069312,
+    127941069312,
+    127941069312
+  ],
+  "max_comm_bytes_per_rank": 127941069312,
+  "inner_timers_ms": null,
+  "metadata": {
+    "timestamp": "2026-11-27T18:29:44",
+    "hostname": "b3-28-s1-dgx-03-c09",
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 1,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 2,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 3,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      }
+    ],
+    "cuda_version": "13.0",
+    "pytorch_version": "2.13.0+cu130",
+    "nccl_version": "2.29.7",
+    "pyg_version": "2.8.1",
+    "physicsnemo_version": "2.3.0",
+    "slurm": {
+      "SLURM_JOB_ID": "239073",
+      "SLURM_NODELIST": "b3-28-s1-dgx-03-c09",
+      "SLURM_NNODES": "1",
+      "SLURM_NTASKS": "1"
+    },
+    "git_commit": "e3ec0a7fb4ae3c65982cf768a598cbe02d76d20f"
+  },
+  "oom": false,
+  "oom_per_rank": [
+    false,
+    false,
+    false,
+    false
+  ],
+  "timing": {
+    "mean_ms": 691.8461608886719,
+    "std_ms": 21.075239808706552,
+    "p50_ms": 685.9984130859375,
+    "p95_ms": 712.8625701904298,
+    "trials_ms": [
+      685.4132080078125,
+      686.1314697265625,
+      686.1566162109375,
+      686.0029296875,
+      686.6929931640625,
+      686.0484619140625,
+      685.9727783203125,
+      685.5942993164062,
+      709.2769165039062,
+      780.989990234375,
+      685.7764282226562,
+      685.9896850585938,
+      685.60595703125,
+      686.417724609375,
+      685.993896484375,
+      686.0250854492188,
+      685.6411743164062,
+      685.4378051757812,
+      685.6986083984375,
+      686.0571899414062
+    ]
+  },
+  "peak_memory_bytes_per_rank": [
+    139805635584,
+    139852690944,
+    139782262272,
+    139803795968
+  ],
+  "max_peak_memory_bytes": 139852690944,
+  "max_peak_memory_gb": 130.2479681968689
+}

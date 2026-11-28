@@ -20,7 +20,7 @@ from typing import Callable
 
 
 def _compute_bn_forward(input, learned_gamma=None, learned_beta=None):
-    local_sum = torch.mean(input, dim=0)
+    local_sum = torch.mean(input, dim=0, dtype=torch.float32)
     global_sum = local_sum.clone()
     num_rows = torch.tensor([input.size(0)], dtype=torch.float32, device=input.device)
 
@@ -28,15 +28,19 @@ def _compute_bn_forward(input, learned_gamma=None, learned_beta=None):
 
     dist.all_reduce(global_num_rows, op=dist.ReduceOp.SUM)
     global_mean = global_sum / global_num_rows
-    local_var = ((input - global_mean) ** 2).sum(dim=0)
+    mean_cast = global_mean.to(input.dtype)
+    local_var = torch.sum((input - mean_cast) ** 2, dim=0, dtype=torch.float32)
     global_var = local_var.clone()
     dist.all_reduce(global_sum, op=dist.ReduceOp.SUM)
     dist.all_reduce(global_var, op=dist.ReduceOp.SUM)
     global_var = global_var / global_num_rows
 
-    x_hat = (input - global_mean) / torch.sqrt(global_var + 1e-5)
+    inv_std = torch.rsqrt(global_var + 1e-5).to(input.dtype)
+    x_hat = (input - mean_cast) * inv_std
     if learned_gamma is not None and learned_beta is not None:
-        output = x_hat * learned_gamma + learned_beta
+        output = x_hat * learned_gamma.to(input.dtype) + learned_beta.to(input.dtype)
+    else:
+        output = x_hat
 
     return output, x_hat, global_mean, global_var, global_num_rows
 
@@ -45,31 +49,37 @@ def _compute_bn_backward(
     grad_output, x, x_hat, mean, var, num_rows, learned_gamma=None, learned_beta=None
 ):
     if learned_gamma is not None and learned_beta is not None:
-        local_dbeta = torch.sum(grad_output, dim=0)
+        local_dbeta = torch.sum(grad_output, dim=0, dtype=torch.float32)
         global_dbeta = local_dbeta.clone().unsqueeze(0)
         dist.all_reduce(global_dbeta, op=dist.ReduceOp.SUM)
-        local_dgamma = torch.sum(grad_output * x_hat, dim=0)
+        local_dgamma = torch.sum(grad_output * x_hat, dim=0, dtype=torch.float32)
         global_dgamma = local_dgamma.clone().unsqueeze(0)
         dist.all_reduce(global_dgamma, op=dist.ReduceOp.SUM)
-        dx_hat = grad_output * learned_gamma
+        global_dgamma = global_dgamma.to(learned_gamma.dtype)
+        global_dbeta = global_dbeta.to(learned_beta.dtype)
+        dx_hat = grad_output * learned_gamma.to(grad_output.dtype)
     else:
         dx_hat = grad_output
         global_dgamma = None
         global_dbeta = None
 
-    local_dvar = torch.sum(dx_hat * (x - mean) * -0.5 * (var + 1e-5) ** 2, dim=0)
+    mean_cast = mean.to(x.dtype)
+    inv_std = torch.rsqrt(var + 1e-5)
+    local_dvar = torch.sum(
+        dx_hat * (x - mean_cast), dim=0, dtype=torch.float32
+    ) * (-0.5 * (var + 1e-5) ** 2)
     global_dvar = local_dvar.clone()
     dist.all_reduce(global_dvar, op=dist.ReduceOp.SUM)
 
-    local_dmean = torch.sum(
-        dx_hat * -1 / torch.sqrt(var + 1e-5), dim=0
-    ) + global_dvar * torch.mean(-2 * (x - mean), dim=0)
+    local_dmean = torch.sum(dx_hat, dim=0, dtype=torch.float32) * (
+        -inv_std
+    ) + global_dvar * torch.mean(-2 * (x - mean_cast), dim=0, dtype=torch.float32)
     global_dmean = local_dmean.clone()
     dist.all_reduce(global_dmean, op=dist.ReduceOp.SUM)
     dx = (
-        (dx_hat / torch.sqrt(var + 1e-5))
-        + (global_dvar * 2 * (x - mean) / num_rows)
-        + (global_dmean / num_rows)
+        (dx_hat * inv_std.to(x.dtype))
+        + ((global_dvar * 2 / num_rows).to(x.dtype) * (x - mean_cast))
+        + (global_dmean / num_rows).to(x.dtype)
     )
     return dx, global_dgamma, global_dbeta
 
@@ -77,25 +87,21 @@ def _compute_bn_backward(
 class DistributedBN_with_Recompute(Function):
     @staticmethod
     def forward(ctx, input, learned_gamma=None, learned_beta=None):
-        ctx.save_for_backward(input)
         ctx.learned_gamma = learned_gamma
         ctx.learned_beta = learned_beta
         output, _, global_mean, global_var, global_num_rows = _compute_bn_forward(
             input, learned_gamma, learned_beta
         )
-        ctx.mean = global_mean
-        ctx.var = global_var
-        ctx.input = input
+        ctx.save_for_backward(input, global_mean, global_var)
+        ctx.mark_non_differentiable(global_mean, global_var)
         ctx.num_rows = global_num_rows
         return output, global_mean, global_var
 
     @staticmethod
     def backward(ctx, grad_output, grad_mean, grad_var):
-        x = ctx.input
-        mean = ctx.mean
-        var = ctx.var
+        x, mean, var = ctx.saved_tensors
         # recompute x_hat to save memory
-        x_hat = (x - mean) / torch.sqrt(var + 1e-5)
+        x_hat = (x - mean.to(x.dtype)) * torch.rsqrt(var + 1e-5).to(x.dtype)
         learned_gamma = ctx.learned_gamma
         learned_beta = ctx.learned_beta
         num_rows = ctx.num_rows
@@ -114,14 +120,11 @@ class DistributedBN_Impl(Function):
             input, learned_gamma, learned_beta
         )
 
-        ctx.save_for_backward(x_hat)
+        ctx.save_for_backward(input, x_hat, global_mean, global_var)
+        ctx.mark_non_differentiable(global_mean, global_var)
         ctx.learned_gamma = learned_gamma
         ctx.learned_beta = learned_beta
-        ctx.mean = global_mean
-        ctx.var = global_var
         ctx.num_rows = global_num_rows
-        ctx.input = input
-        ctx.x_hat = x_hat
         return output, global_mean, global_var
 
     @staticmethod
@@ -129,11 +132,8 @@ class DistributedBN_Impl(Function):
 
         learned_gamma = ctx.learned_gamma
         learned_beta = ctx.learned_beta
-        mean = ctx.mean
-        var = ctx.var
-        x_hat = ctx.x_hat
+        x, x_hat, mean, var = ctx.saved_tensors
         num_rows = ctx.num_rows
-        x = ctx.input
         dx, global_dgamma, global_dbeta = _compute_bn_backward(
             grad_output, x, x_hat, mean, var, num_rows, learned_gamma, learned_beta
         )
@@ -191,16 +191,20 @@ class DistributedBatchNorm1D(nn.Module):
 
             if self.track_running_stats:
                 with torch.no_grad():
-                    self.running_mean = (
-                        1 - self.momentum
-                    ) * self.running_mean + self.momentum * mean
-                    self.running_var = (
-                        1 - self.momentum
-                    ) * self.running_var + self.momentum * var
+                    self.running_mean.copy_(
+                        (1 - self.momentum) * self.running_mean
+                        + self.momentum * mean.to(self.running_mean.dtype)
+                    )
+                    self.running_var.copy_(
+                        (1 - self.momentum) * self.running_var
+                        + self.momentum * var.to(self.running_var.dtype)
+                    )
         else:
-            y = (x - self.running_mean) / torch.sqrt(self.running_var + self.eps)
+            y = (x - self.running_mean.to(x.dtype)) * torch.rsqrt(
+                self.running_var.float() + self.eps
+            ).to(x.dtype)
             if self.gamma is not None and self.beta is not None:
-                y = y * self.gamma + self.beta
+                y = y * self.gamma.to(x.dtype) + self.beta.to(x.dtype)
 
         if y.dim() == 2:
             y = y.unsqueeze(0)

@@ -66,6 +66,7 @@ Heterogeneous (V_src=3, V_dst=4, 2 ranks):
         boundary src verts: {2}   → send_local_idx=[0],   send_offset=[0,1,1]
 """
 
+import os
 import pytest
 import torch
 import torch.distributed as dist
@@ -165,8 +166,9 @@ def test_compute_halo_vertices_no_cross_edges_returns_empty():
 
 
 def test_compute_halo_vertices_unique():
-    # Multiple edges to the same remote vertex should deduplicate
-    edge_list = torch.tensor([[0, 2], [0, 2], [1, 2]], dtype=torch.long)
+    # Pull model: col0=src (remote), col1=dst (local).
+    # Multiple edges from the same remote src vertex 2 to local rank-0 vertices should deduplicate.
+    edge_list = torch.tensor([[2, 0], [2, 0], [2, 1]], dtype=torch.long)
     partitioning = torch.tensor([0, 0, 1, 1], dtype=torch.long)
     result = compute_halo_vertices(edge_list, partitioning, rank=0)
     assert result.tolist() == [2], f"Expected [2], got {result.tolist()}"
@@ -189,8 +191,9 @@ def test_compute_halo_vertices_dst_none_equals_src():
 @pytest.mark.parametrize(
     "rank, expected_halo",
     [
-        (0, torch.tensor([2, 3])),  # cross edges (0,2),(1,3)
-        (1, torch.tensor([0])),     # cross edge  (2,0)
+        # Pull model: cross edges with remote src and local dst -> unique remote src IDs
+        (0, torch.tensor([2])),     # cross edge  (2,0): src=2 (rank 1) -> dst=0 (rank 0)
+        (1, torch.tensor([0, 1])),  # cross edges (0,2),(1,3): src={0,1} (rank 0) -> dst={2,3} (rank 1)
     ],
 )
 def test_compute_halo_vertices_heterogeneous(rank, expected_halo):
@@ -204,8 +207,8 @@ def test_compute_halo_vertices_heterogeneous(rank, expected_halo):
     assert torch.equal(result, expected_halo)
 
 
-def test_compute_halo_vertices_hetero_disjoint_from_local_dst():
-    """Halo dst vertices must not be owned by this rank."""
+def test_compute_halo_vertices_hetero_disjoint_from_local_src():
+    """Halo src vertices must not be owned by this rank."""
     for rank in [0, 1]:
         halo = compute_halo_vertices(
             HETERO_EDGE_LIST,
@@ -213,9 +216,9 @@ def test_compute_halo_vertices_hetero_disjoint_from_local_dst():
             rank,
             dst_partitioning=HETERO_DST_PARTITIONING,
         )
-        halo_ranks = HETERO_DST_PARTITIONING[halo]
+        halo_ranks = HETERO_SRC_PARTITIONING[halo]
         assert (halo_ranks != rank).all(), (
-            f"Rank {rank}: halo contains a locally-owned dst vertex"
+            f"Rank {rank}: halo contains a locally-owned src vertex"
         )
 
 
@@ -227,10 +230,11 @@ def test_compute_halo_vertices_hetero_disjoint_from_local_dst():
 @pytest.mark.parametrize(
     "rank, expected_edges",
     [
-        # Rank 0: edges with src ∈ {0,1}; g2l: 0→0,1→1,2→2,3→3
-        (0, torch.tensor([[0, 1], [1, 0], [0, 2], [1, 3]])),
-        # Rank 1: edges with src ∈ {2,3}; g2l: 2→0,3→1,0→2,1→3
-        (1, torch.tensor([[0, 2], [0, 1], [1, 3], [1, 0]])),
+        # Pull model: edges with local dst (col1).
+        # Rank 0: dst ∈ {0,1}; g2l: 0→0,1→1,2→2,3→3 -> (0,1),(1,0),(2,0),(3,1)
+        (0, torch.tensor([[0, 1], [1, 0], [2, 0], [3, 1]])),
+        # Rank 1: dst ∈ {2,3}; g2l: 2→0,3→1,0→2,1→3 -> (2,3)→(0,1),(3,2)→(1,0),(0,2)→(2,0),(1,3)→(3,1)
+        (1, torch.tensor([[0, 1], [1, 0], [2, 0], [3, 1]])),
     ],
 )
 def test_compute_local_edge_list_correct_remapping(rank, expected_edges):
@@ -248,14 +252,39 @@ def test_compute_local_edge_list_correct_remapping(rank, expected_edges):
 
 
 @pytest.mark.parametrize("rank", [0, 1])
-def test_compute_local_edge_list_source_always_local(rank):
+def test_compute_local_edge_list_destination_always_local(rank):
     local_verts = compute_local_vertices(HOMO_PARTITIONING, rank)
     halo_verts = compute_halo_vertices(HOMO_EDGE_LIST, HOMO_PARTITIONING, rank)
     result = compute_local_edge_list(
         HOMO_EDGE_LIST, HOMO_PARTITIONING, local_verts, halo_verts, rank
     )
     num_local = local_verts.size(0)
-    assert (result[:, 0] < num_local).all(), "All source indices must be in [0, num_local)"
+    assert (result[:, 1] < num_local).all(), "All destination indices must be in [0, num_local)"
+
+
+@pytest.mark.parametrize("rank", [0, 1])
+def test_compute_local_edge_list_heterogeneous(rank):
+    dst_local = compute_local_vertices(HETERO_DST_PARTITIONING, rank)
+    src_local = compute_local_vertices(HETERO_SRC_PARTITIONING, rank)
+    halo_verts = compute_halo_vertices(
+        HETERO_EDGE_LIST,
+        HETERO_SRC_PARTITIONING,
+        rank,
+        dst_partitioning=HETERO_DST_PARTITIONING,
+    )
+    result = compute_local_edge_list(
+        HETERO_EDGE_LIST,
+        HETERO_DST_PARTITIONING,
+        dst_local,
+        halo_verts,
+        rank,
+        src_partitioning=HETERO_SRC_PARTITIONING,
+        src_local_vertices_global=src_local,
+    )
+    assert (result[:, 1] >= 0).all()
+    assert (result[:, 1] < dst_local.size(0)).all()
+    assert (result[:, 0] >= 0).all()
+    assert (result[:, 0] < src_local.size(0) + halo_verts.size(0)).all()
 
 
 @pytest.mark.parametrize("rank", [0, 1])
@@ -438,10 +467,47 @@ def test_compute_recv_offsets_is_non_decreasing():
 # ===========================================================================
 
 
+def test_halo_exchange_single_rank_autograd():
+    """Verify HaloExchange works cleanly with world_size=1 without calling comm.put."""
+    from DGraph.distributed.haloExchange import HaloExchange
+
+    class _DummySingleComm:
+        def alloc_buffer(self, size, dtype, device):
+            return torch.empty(size, dtype=dtype, device=device)
+
+        def put(self, *args, **kwargs):
+            raise AssertionError("put() should not be called for world_size=1")
+
+    cp = CommunicationPattern(
+        rank=0,
+        world_size=1,
+        num_local_vertices=4,
+        num_halo_vertices=0,
+        local_edge_list=torch.tensor([[0, 1], [1, 2]], dtype=torch.long),
+        send_local_idx=torch.empty(0, dtype=torch.long),
+        send_offset=torch.tensor([0, 0], dtype=torch.long),
+        recv_offset=torch.tensor([0, 0], dtype=torch.long),
+        comm_map=torch.zeros((1, 1), dtype=torch.long),
+        put_forward_remote_offset=torch.zeros(1, dtype=torch.long),
+        put_backward_remote_offset=torch.zeros(1, dtype=torch.long),
+    )
+    exchanger = HaloExchange(_DummySingleComm())
+    x = torch.randn(4, 8, requires_grad=True)
+    halo = exchanger(x, cp)
+    assert halo.shape == (0, 8)
+    aug = torch.cat([x, halo], dim=0)
+    loss = aug.sum()
+    loss.backward()
+    assert x.grad is not None and torch.allclose(x.grad, torch.ones_like(x))
+
+
 @pytest.fixture(scope="module")
 def dist_setup():
     """Initialize NCCL process group and set the per-rank CUDA device."""
-    dist.init_process_group(backend="nccl")
+    if not torch.cuda.is_available() or "RANK" not in os.environ or "WORLD_SIZE" not in os.environ:
+        pytest.skip("Distributed NCCL tests require torchrun with CUDA GPUs")
+    if not dist.is_initialized():
+        dist.init_process_group(backend="nccl")
     rank = dist.get_rank()
     world_size = dist.get_world_size()
     device = torch.device(f"cuda:{rank % torch.cuda.device_count()}")
@@ -476,7 +542,7 @@ def test_compute_comm_map_correct_values(dist_setup):
     )
     comm_map = compute_comm_map(send_off, world_size)
 
-    expected = torch.tensor([[0., 2.], [2., 0.]], device=device)
+    expected = torch.tensor([[0, 2], [2, 0]], dtype=torch.long, device=device)
     assert torch.equal(comm_map, expected), (
         f"Rank {rank}: comm_map {comm_map.tolist()} != {expected.tolist()}"
     )
@@ -492,7 +558,7 @@ def test_compute_comm_map_row_matches_local_send_counts(dist_setup):
     )
     comm_map = compute_comm_map(send_off, world_size)
 
-    send_counts = (send_off[1:] - send_off[:-1]).float()
+    send_counts = (send_off[1:] - send_off[:-1]).long().to(device)
     assert torch.equal(comm_map[rank], send_counts), (
         f"Rank {rank}: comm_map row {comm_map[rank].tolist()} != send_counts {send_counts.tolist()}"
     )
@@ -580,8 +646,8 @@ def test_communication_pattern_invariants(dist_setup):
     assert (cp.local_edge_list >= 0).all()
     assert (cp.local_edge_list < cp.num_local_vertices + cp.num_halo_vertices).all()
 
-    # Source vertices are always local
-    assert (cp.local_edge_list[:, 0] < cp.num_local_vertices).all()
+    # Destination vertices are always local (pull model: col1=dst)
+    assert (cp.local_edge_list[:, 1] < cp.num_local_vertices).all()
 
     # Send indices are in the local range
     assert (cp.send_local_idx >= 0).all()
@@ -625,8 +691,8 @@ def test_communication_pattern_send_recv_symmetry(dist_setup):
     edge_list, partitioning = _homo_tensors(device)
     cp = build_communication_pattern(edge_list, partitioning, rank, world_size)
 
-    send_counts = (cp.send_offset[1:] - cp.send_offset[:-1]).float().to(device)
-    gathered = [torch.zeros(world_size, device=device) for _ in range(world_size)]
+    send_counts = (cp.send_offset[1:] - cp.send_offset[:-1]).long().to(device)
+    gathered = [torch.zeros(world_size, dtype=torch.long, device=device) for _ in range(world_size)]
     dist.all_gather(gathered, send_counts)
     reconstructed = torch.stack(gathered)
 
@@ -658,7 +724,7 @@ def test_hetero_halo_and_boundary_distributed(dist_setup):
     recv_off, _ = compute_recv_offsets(comm, rank)
 
     expected_local_verts = {0: 2, 1: 1}
-    expected_halo_verts = {0: 2, 1: 1}
+    expected_halo_verts = {0: 1, 1: 2}
     expected_send_offset = {
         0: torch.tensor([0, 0, 2]),
         1: torch.tensor([0, 1, 1]),
@@ -667,7 +733,7 @@ def test_hetero_halo_and_boundary_distributed(dist_setup):
         0: torch.tensor([0, 0, 1]),   # rank 0 receives 1 vert from rank 1
         1: torch.tensor([0, 2, 2]),   # rank 1 receives 2 verts from rank 0
     }
-    expected_comm_map = torch.tensor([[0., 2.], [1., 0.]], device=device)
+    expected_comm_map = torch.tensor([[0, 2], [1, 0]], dtype=torch.long, device=device)
 
     assert src_local_verts.size(0) == expected_local_verts[rank]
     assert halo_verts.size(0) == expected_halo_verts[rank]
@@ -677,8 +743,8 @@ def test_hetero_halo_and_boundary_distributed(dist_setup):
         f"Rank {rank}: comm_map {comm.tolist()} != {expected_comm_map.tolist()}"
     )
 
-    # Halo vertices must be owned by a remote rank
-    halo_ranks = dst_part[halo_verts]
+    # Halo vertices live in src space and must be owned by a remote rank
+    halo_ranks = src_part[halo_verts]
     assert (halo_ranks != rank).all()
 
     # send indices must be in [0, num_local_src)

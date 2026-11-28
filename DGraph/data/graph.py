@@ -281,9 +281,35 @@ def get_round_robin_node_rank_map(num_nodes: int, world_size: int) -> torch.Tens
     assert num_nodes >= 0, "num_nodes must be non-negative"
     assert world_size >= 1, "world_size must be at least 1"
 
-    node_rank_map = torch.zeros(num_nodes, dtype=torch.long)
-    for i in range(num_nodes):
-        node_rank_map[i] = i % world_size
+    return torch.arange(num_nodes, dtype=torch.long) % world_size
 
-    return node_rank_map
+
+def get_block_node_rank_map(num_nodes: int, world_size: int) -> torch.Tensor:
+    """
+    Assigns each node to a rank in contiguous ID blocks (rank = i // block_size)
+    rather than round-robin's interleaving (rank = i % world_size).
+
+    Round-robin and a uniform-random assignment have the same expected
+    cross-rank edge fraction whenever node IDs carry no locality information.
+    But if node IDs *do* correlate with graph structure (e.g. a dataset
+    numbered in roughly chronological order, where citations skew toward
+    temporally-nearby papers), block partitioning preserves that locality
+    instead of actively destroying it the way round-robin's interleaving
+    does -- it may therefore cut cross-rank communication on such graphs.
+
+    Args:
+        num_nodes (int): The total number of nodes to assign.
+        world_size (int): The number of available ranks.
+    Returns:
+        torch.Tensor: A tensor of shape (num_nodes,) where each element
+            indicates the rank assigned to the corresponding node. The last
+            rank absorbs any remainder so ranks differ in size by at most 1.
+    """
+
+    assert num_nodes >= 0, "num_nodes must be non-negative"
+    assert world_size >= 1, "world_size must be at least 1"
+
+    block_size = -(-num_nodes // world_size)  # ceil division
+    ranks = torch.arange(num_nodes, dtype=torch.long) // block_size
+    return ranks.clamp_(max=world_size - 1)
     

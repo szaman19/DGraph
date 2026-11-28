@@ -33,11 +33,29 @@ shopt -s nullglob
 # If in doubt, sanity-check with `torchrun-hpc --dry-run` first.
 # =======================================================================
 
-if ! command -v torchrun-hpc >/dev/null 2>&1; then
-  echo "[error] torchrun-hpc not found on PATH." >&2
-  echo "        Install hpc-launcher with: pip install hpc-launcher" >&2
-  exit 1
-fi
+# Launcher selection: "torchrun-hpc" (LLNL hpc-launcher, submits per-step jobs)
+# or "srun" (standard Slurm allocation using srun + torchrun).
+LAUNCHER=${LAUNCHER:-torchrun-hpc}
+case "${LAUNCHER}" in
+  torchrun-hpc)
+    if ! command -v torchrun-hpc >/dev/null 2>&1; then
+      echo "[error] torchrun-hpc not found on PATH." >&2
+      echo "        Install hpc-launcher with: pip install hpc-launcher" >&2
+      echo "        Or run inside a Slurm allocation with LAUNCHER=srun." >&2
+      exit 1
+    fi
+    ;;
+  srun)
+    if ! command -v srun >/dev/null 2>&1 || ! command -v torchrun >/dev/null 2>&1; then
+      echo "[error] LAUNCHER=srun requires both 'srun' and 'torchrun' on PATH." >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "[error] Unsupported LAUNCHER='${LAUNCHER}' (expected 'torchrun-hpc' or 'srun')." >&2
+    exit 1
+    ;;
+esac
 
 # --- Config ------------------------------------------------------------
 NNODES=${NNODES:-2}
@@ -103,8 +121,12 @@ mkdir -p "$DATA_DIR" "$FIG_DIR"
 DATA_DIR=$(cd "${DATA_DIR}" && pwd)
 FIG_DIR=$(cd "${FIG_DIR}" && pwd)
 
-echo "Target topology: ${NNODES} nodes x ${GPUS_PER_NODE} GPU/node -> K=${K}"
-echo "Each step below submits (and waits on) its own torchrun-hpc job."
+echo "Target topology: ${NNODES} nodes x ${GPUS_PER_NODE} GPU/node -> K=${K} (launcher: ${LAUNCHER})"
+if [[ "${LAUNCHER}" == "torchrun-hpc" ]]; then
+  echo "Each step below submits (and waits on) its own torchrun-hpc job."
+else
+  echo "Each step below runs via srun + torchrun inside the current Slurm allocation."
+fi
 
 step() { echo; echo "=== $* ==="; }
 
@@ -119,25 +141,46 @@ expect_output() {
   fi
 }
 
-# Runs one Python module under torchrun-hpc. torchrun-hpc builds and
-# submits the SLURM batch script itself; no srun/torchrun/rendezvous
-# plumbing is needed here.
-#   $1 = nnodes, $2 = procs/node, $3 = python module (dotted path),
-#   rest = module args.
+# Runs one Python script/module under the selected launcher (torchrun-hpc or srun).
+#   $1 = nnodes, $2 = procs/node, $3 = script/module path,
+#   rest = script args.
 launch() {
   local nnodes=$1 nproc=$2 module=$3; shift 3
-  local -a extra=()
-  [[ -n "${TORCHRUN_HPC_EXCLUSIVE}" ]] && extra+=(--exclusive)
-  [[ -n "${TORCHRUN_HPC_QUEUE}" ]] && extra+=(--queue "${TORCHRUN_HPC_QUEUE}")
-  [[ -n "${TORCHRUN_HPC_TIME_LIMIT}" ]] && extra+=(--time-limit "${TORCHRUN_HPC_TIME_LIMIT}")
-  [[ -n "${TORCHRUN_HPC_ACCOUNT}" ]] && extra+=(--account "${TORCHRUN_HPC_ACCOUNT}")
-  # Intentional word-splitting of a user-supplied flag string.
-  local -a passthrough=(${TORCHRUN_HPC_EXTRA_ARGS})
+  if [[ "${LAUNCHER}" == "torchrun-hpc" ]]; then
+    local -a extra=()
+    [[ -n "${TORCHRUN_HPC_EXCLUSIVE}" ]] && extra+=(--exclusive)
+    [[ -n "${TORCHRUN_HPC_QUEUE}" ]] && extra+=(--queue "${TORCHRUN_HPC_QUEUE}")
+    [[ -n "${TORCHRUN_HPC_TIME_LIMIT}" ]] && extra+=(--time-limit "${TORCHRUN_HPC_TIME_LIMIT}")
+    [[ -n "${TORCHRUN_HPC_ACCOUNT}" ]] && extra+=(--account "${TORCHRUN_HPC_ACCOUNT}")
+    # Intentional word-splitting of a user-supplied flag string.
+    local -a passthrough=(${TORCHRUN_HPC_EXTRA_ARGS})
 
-  torchrun-hpc \
-    --nodes "${nnodes}" \
-    --procs-per-node "${nproc}" \
-    "${module}" "$@"
+    torchrun-hpc \
+      --nodes "${nnodes}" \
+      --procs-per-node "${nproc}" \
+      "${extra[@]}" \
+      "${passthrough[@]}" \
+      "${module}" "$@"
+  else
+    local master_addr="${MASTER_ADDR:-}"
+    if [[ -z "${master_addr}" && -n "${SLURM_JOB_NODELIST:-}" ]]; then
+      master_addr="$(scontrol show hostnames "${SLURM_JOB_NODELIST}" | head -n 1)"
+    fi
+    if [[ -z "${master_addr}" ]]; then
+      echo "[error] LAUNCHER=srun requires MASTER_ADDR or SLURM_JOB_NODELIST to be set." >&2
+      exit 1
+    fi
+    local master_port="${MASTER_PORT:-29500}"
+    local -a srun_extra=(${SRUN_EXTRA_ARGS:-})
+
+    srun --nodes="${nnodes}" --ntasks="${nnodes}" --ntasks-per-node=1 "${srun_extra[@]}" \
+      torchrun \
+        --nnodes="${nnodes}" \
+        --nproc-per-node="${nproc}" \
+        --rdzv-backend=c10d \
+        --rdzv-endpoint="${master_addr}:${master_port}" \
+        "${module}" "$@"
+  fi
 }
 
 # =======================================================================

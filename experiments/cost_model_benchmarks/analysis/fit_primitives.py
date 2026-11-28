@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy import stats as sp_stats
-from scipy.optimize import curve_fit
+from scipy.optimize import curve_fit, nnls
 from scipy.special import expit
 
 from analysis import compute_forms
@@ -172,14 +172,12 @@ def fit_compute(records: list, timing_key: str = "forward_trials_seconds",
 
     form = compute_forms.select_form(model_type, len(np.unique(F_arr)))
 
-    # Weighted by relative error (1/T) for consistency with fit_gather's
-    # curve_fit(sigma=T_arr) — |V|/|E| sweeps are log-spaced over several
-    # orders of magnitude, so an unweighted fit would be dominated by the
-    # largest graphs and leave the small-graph intercept (which matters most
-    # for the crossover/tipping-point analysis) poorly constrained.
+    # Fit via unweighted NNLS so physical compute coefficients (alpha, beta,
+    # gamma, delta) are non-negative and the small-graph launch-floor regime
+    # (where T is flat ~0.2ms regardless of |V|*F) does not receive 50-200x
+    # excess weight and suppress coeff_VF to zero.
     A = np.column_stack(compute_forms.design_columns(form, V_arr, E_arr, F_arr))
-    w = 1.0 / T_arr
-    result, _, _, _ = np.linalg.lstsq(A * w[:, None], T_arr * w, rcond=None)
+    result, _ = nnls(A, T_arr)
     T_pred = A @ result
     r2 = r_squared(T_arr, T_pred)
 

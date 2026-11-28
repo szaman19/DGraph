@@ -52,10 +52,18 @@ def _gather_time(nbytes: float, params: dict) -> float:
 
 
 def predict_layer_time(run_config: dict, per_rank_stats: dict,
-                       primitives: dict, nics_per_node: int = 1) -> dict:
+                       primitives: dict, nics_per_node: int = 1,
+                       include_backward: bool = True) -> dict:
     """Predict T_layer for one rank using the assembled primitive model.
 
-    T_layer = T_comp + (T_intra + T_inter) + T_buffer_copy
+    When ``include_backward=True`` (matching ``bench_end_to_end.py::one_layer``),
+    models both the forward and backward passes:
+
+        T_layer = T_comp + (T_comm_fwd + T_comm_bwd) + (T_gather_fwd + T_scatter_bwd)
+
+    where ``T_comm_fwd = max(T_intra_fwd, T_inter_fwd)`` and
+    ``T_comm_bwd = max(T_intra_bwd, T_inter_bwd)``. When ``include_backward=False``,
+    evaluates the forward-only compute, communication, and gather terms.
 
     Parameters
     ----------
@@ -71,17 +79,21 @@ def predict_layer_time(run_config: dict, per_rank_stats: dict,
         bench_pingpong (1 rank/node, hence 1 rank/NIC) is not what a rank
         sees once several ranks per node contend for the same rail. See
         the contention note on ``net_time`` below.
+    include_backward : bool
+        If True (default), include both forward and backward passes for
+        compute, halo exchange, and gather/scatter_add buffer copies.
 
     Returns
     -------
-    dict with keys T_comp, T_intra, T_inter, T_comm, T_buffer_copy, T_total
-    (T_total = T_comp + T_comm + T_buffer_copy, i.e. without T_overhead).
+    dict with keys T_comp, T_intra, T_inter, T_comm_fwd, T_comm_bwd, T_comm,
+    T_gather_fwd, T_scatter_bwd, T_buffer_copy, T_total (without T_overhead).
     Every component is floored at 0.0, since noisy fitted intercepts can
     otherwise extrapolate to physically-meaningless negative times.
     """
     F = run_config["feature_dim"]
     model_type = run_config.get("model", "gcn")
     ranks_per_node = run_config.get("ranks_per_node", 1)
+    elem_bytes = run_config.get("elem_bytes", 4)
 
     n_local = per_rank_stats.get("n_local", 0)
     n_halo  = per_rank_stats.get("n_halo", 0)
@@ -100,7 +112,7 @@ def predict_layer_time(run_config: dict, per_rank_stats: dict,
 
     # T_comp — the end-to-end benchmark times forward + backward + grad-zero
     # per iteration (bench_end_to_end.py::one_layer), so T_comp must be the
-    # forward+backward cost, not forward alone.
+    # forward+backward cost when include_backward=True.
     #
     # NOTE: the fit stored under the "backward" key is ALREADY that combined
     # cost. bench_compute.py's bwd() closure re-runs the forward pass inside
@@ -110,14 +122,15 @@ def predict_layer_time(run_config: dict, per_rank_stats: dict,
     # misnomer; "forward" is the only fit that is forward-alone.
     # Using "forward" here undercounted T_comp and cost ~30% MAPE; adding
     # forward+backward together instead would double-count the forward pass.
-    comp_params = primitives.get("compute", {}).get(model_type, {}).get("backward", None)
+    comp_key = "backward" if include_backward else "forward"
+    comp_params = primitives.get("compute", {}).get(model_type, {}).get(comp_key, None)
     if comp_params is None:
         # Never silently fall back to zero: T_comp is the dominant term in every
         # run measured so far (44 ms of a 49 ms layer at K=2), so a missing fit
         # would not look like an error, it would look like a fast prediction.
         available = sorted(primitives.get("compute", {}))
         raise ValueError(
-            f"No compute fit for model {model_type!r} in fitted_primitives.json "
+            f"No compute fit ({comp_key}) for model {model_type!r} in fitted_primitives.json "
             f"(have: {available or 'none'}), but an end-to-end run uses it. "
             f"Re-run fit_primitives.py with the matching --compute-* sweeps "
             f"for {model_type!r}."
@@ -128,7 +141,7 @@ def predict_layer_time(run_config: dict, per_rank_stats: dict,
     T_comp = compute_forms.evaluate(comp_params, n_total, n_edges_local, F)
     T_comp = max(T_comp, 0.0)
 
-    # T_intra and T_inter
+    # T_intra and T_inter (forward + symmetric/explicit backward halo exchange)
     intra_bytes = per_rank_stats.get("c_intra_bytes", 0)
     inter_bytes = per_rank_stats.get("c_inter_bytes", 0)
 
@@ -174,30 +187,56 @@ def predict_layer_time(run_config: dict, per_rank_stats: dict,
             B = B / ranks_per_nic
         return t_L + nbytes / B
 
-    T_intra = max(net_time(intra_bytes, "intra"), 0.0)
-    T_inter = max(net_time(inter_bytes, "inter"), 0.0)
-    # Additive, not max(). bench_concurrency measures exactly this overlap on
-    # this machine and finds none: with 16 MiB exchanges issued on separate
-    # CUDA streams, T_concurrent / max(T_intra, T_inter) = 1.60 while
-    # T_concurrent / (T_intra + T_inter) = 0.97. NVLink and IB transfers
-    # serialize, so the optimistic max() under-predicts every multi-node run.
-    T_comm = T_intra + T_inter
+    T_intra_fwd = max(net_time(intra_bytes, "intra"), 0.0)
+    T_inter_fwd = max(net_time(inter_bytes, "inter"), 0.0)
+    # Concurrent overlap model: bench_concurrency on GB200 measured
+    # T_concurrent / max(T_intra, T_inter) = 1.087 (vs 0.654 for T_intra + T_inter),
+    # showing NVLink and 400G IB overlap well on GB200 nodes.
+    T_comm_fwd = max(T_intra_fwd, T_inter_fwd)
 
-    # T_buffer_copy (gather of send buffer) — uses the fitted Hockney gather
-    # model, evaluated by the same function fit_gather fits.
-    send_bytes = per_rank_stats.get("send_total", 0) * F * 4
-    gath_params = primitives.get("gather", {}).get("clustered", {}).get("gather", None)
-    if gath_params and send_bytes > 0:
-        T_buffer_copy = _gather_time(send_bytes, gath_params)
+    if include_backward:
+        intra_bwd_bytes = per_rank_stats.get("c_intra_bwd_bytes", intra_bytes)
+        inter_bwd_bytes = per_rank_stats.get("c_inter_bwd_bytes", inter_bytes)
+        T_intra_bwd = max(net_time(intra_bwd_bytes, "intra"), 0.0)
+        T_inter_bwd = max(net_time(inter_bwd_bytes, "inter"), 0.0)
+        T_comm_bwd = max(T_intra_bwd, T_inter_bwd)
     else:
-        T_buffer_copy = 0.0
-    T_buffer_copy = max(T_buffer_copy, 0.0)
+        T_intra_bwd = 0.0
+        T_inter_bwd = 0.0
+        T_comm_bwd = 0.0
+
+    T_intra = T_intra_fwd + T_intra_bwd
+    T_inter = T_inter_fwd + T_inter_bwd
+    T_comm = T_comm_fwd + T_comm_bwd
+
+    # T_buffer_copy: forward gather + backward scatter_add of send buffer —
+    # both evaluated via the fitted Hockney gather model on send_bytes.
+    send_bytes = per_rank_stats.get("send_total", 0) * F * elem_bytes
+    gath_cluster = primitives.get("gather", {}).get("clustered", {})
+    gath_params = gath_cluster.get("gather", None)
+    scatter_params = gath_cluster.get("scatter_add", None)
+
+    if gath_params and send_bytes > 0:
+        T_gather_fwd = max(_gather_time(send_bytes, gath_params), 0.0)
+    else:
+        T_gather_fwd = 0.0
+
+    if include_backward and scatter_params and send_bytes > 0:
+        T_scatter_bwd = max(_gather_time(send_bytes, scatter_params), 0.0)
+    else:
+        T_scatter_bwd = 0.0
+
+    T_buffer_copy = T_gather_fwd + T_scatter_bwd
 
     return {
         "T_comp": T_comp,
         "T_intra": T_intra,
         "T_inter": T_inter,
+        "T_comm_fwd": T_comm_fwd,
+        "T_comm_bwd": T_comm_bwd,
         "T_comm": T_comm,
+        "T_gather_fwd": T_gather_fwd,
+        "T_scatter_bwd": T_scatter_bwd,
         "T_buffer_copy": T_buffer_copy,
         "T_total": T_comp + T_comm + T_buffer_copy,
     }

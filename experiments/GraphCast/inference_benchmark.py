@@ -329,6 +329,8 @@ def run_correctness_check(
 def main(
     mode: str = "distributed",
     mesh_level: int = 6,
+    hidden_dim: int = 128,
+    processor_layers: int = 4,
     backend: str = "nccl",
     batch_size: int = 1,
     warmup_iters: int = 10,
@@ -356,6 +358,8 @@ def main(
 
     cfg = Config()
     cfg.model.mesh_level = mesh_level
+    cfg.model.hidden_dim = hidden_dim
+    cfg.model.processor_layers = processor_layers
 
     # model.py's DGraphCast.forward unconditionally uses TimingReport(...) context
     # managers, which raise if TimingReport.init() hasn't been called -- required

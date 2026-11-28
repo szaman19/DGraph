@@ -1,0 +1,125 @@
+{
+  "method": "cagnet15d",
+  "dataset": "papers100M",
+  "partition": "round_robin",
+  "partition_sha256": "7b24a800b4a89ca7",
+  "world_size": 8,
+  "dtype": "fp16",
+  "hidden_dims": 128,
+  "num_layers": 3,
+  "in_dim": 128,
+  "num_classes": 172,
+  "num_nodes": 111059956,
+  "normalize_adj": false,
+  "loss_mode": "ce",
+  "warmup": 5,
+  "trials": 20,
+  "inner_timers": false,
+  "comm_bytes_per_step": 127941069312.0,
+  "comm_mb_per_step": 122014.11181640625,
+  "comm_bytes_per_rank": [
+    127941070848,
+    127941070848,
+    127941070848,
+    127941070848,
+    127941067776,
+    127941067776,
+    127941067776,
+    127941067776
+  ],
+  "max_comm_bytes_per_rank": 127941070848,
+  "inner_timers_ms": null,
+  "metadata": {
+    "timestamp": "2026-11-27T22:00:12",
+    "hostname": "b2-11-s1-dgx-02-c01",
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 1,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 2,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 3,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      }
+    ],
+    "cuda_version": "13.0",
+    "pytorch_version": "2.13.0+cu130",
+    "nccl_version": "2.29.7",
+    "pyg_version": "2.8.1",
+    "physicsnemo_version": "2.3.0",
+    "slurm": {
+      "SLURM_JOB_ID": "239138",
+      "SLURM_NODELIST": "b2-11-s1-dgx-02-c01,b2-12-s1-dgx-02-c02",
+      "SLURM_NNODES": "2",
+      "SLURM_NTASKS": "2"
+    },
+    "git_commit": "e3ec0a7fb4ae3c65982cf768a598cbe02d76d20f"
+  },
+  "oom": false,
+  "oom_per_rank": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+  ],
+  "timing": {
+    "mean_ms": 488.77138366699216,
+    "std_ms": 0.33671452502755345,
+    "p50_ms": 488.84136962890625,
+    "p95_ms": 489.1362335205078,
+    "trials_ms": [
+      488.8721923828125,
+      488.4247741699219,
+      488.567138671875,
+      488.9448547363281,
+      488.97674560546875,
+      488.972900390625,
+      488.32000732421875,
+      488.810546875,
+      488.98028564453125,
+      489.55029296875,
+      488.3982849121094,
+      488.986328125,
+      489.11444091796875,
+      488.7463684082031,
+      488.76495361328125,
+      488.0712890625,
+      488.87457275390625,
+      488.58807373046875,
+      488.35382080078125,
+      489.10980224609375
+    ]
+  },
+  "peak_memory_bytes_per_rank": [
+    70224717312,
+    70207114752,
+    70221122560,
+    70202852864,
+    70221479424,
+    70203603456,
+    70189724160,
+    70171277824
+  ],
+  "max_peak_memory_bytes": 70224717312,
+  "max_peak_memory_gb": 65.401864528656
+}

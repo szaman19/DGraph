@@ -65,8 +65,8 @@ def main():
     else:  # world_size
         ws_vals = sorted(set(e["config"].get("world_size", 1) for e in entries))
         colors = plt.cm.viridis(np.linspace(0, 1, len(ws_vals)))
-        palette = {f"K={w}": c for w, c in zip(ws_vals, colors)}
-        groups = {f"K={w}": [i for i, e in enumerate(entries)
+        palette = {f"W={w}": c for w, c in zip(ws_vals, colors)}
+        groups = {f"W={w}": [i for i, e in enumerate(entries)
                              if e["config"].get("world_size", 1) == w]
                   for w in ws_vals}
 

@@ -1,0 +1,82 @@
+{
+  "benchmark": "mag240m_rgcn_train",
+  "metadata": {
+    "timestamp": "2026-11-28T01:49:11",
+    "hostname": "b2-37-s1-dgx-02-c18",
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616,
+        "uuid": "81861ca6-d229-ce85-6dad-b803bf738a75"
+      },
+      {
+        "index": 1,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616,
+        "uuid": "6377072a-27bd-33c7-47fc-dd13edb4284a"
+      },
+      {
+        "index": 2,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616,
+        "uuid": "4c435b54-dadf-5b17-b76d-a9bdc855b70d"
+      },
+      {
+        "index": 3,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616,
+        "uuid": "5a598367-3e9d-69fc-e06d-7f102c684c4c"
+      }
+    ],
+    "cuda_version": "13.0",
+    "pytorch_version": "2.13.0+cu130",
+    "nccl_version": "2.29.7",
+    "slurm": {
+      "SLURM_JOB_ID": "239239",
+      "SLURM_NODELIST": "b2-37-s1-dgx-02-c18",
+      "SLURM_NNODES": "1",
+      "SLURM_NTASKS": "1",
+      "SLURM_PROCID": "0",
+      "SLURM_LOCALID": "0",
+      "SLURM_ARRAY_JOB_ID": null,
+      "SLURM_ARRAY_TASK_ID": null
+    },
+    "git_commit": "e3ec0a7fb4ae3c65982cf768a598cbe02d76d20f"
+  },
+  "config": {
+    "model": "rgcn",
+    "world_size": 4,
+    "embedding_dim": 128,
+    "hidden_channels": 256,
+    "num_layers": 2,
+    "heads": 4,
+    "dropout": 0.5,
+    "dtype": "fp16",
+    "inner_timers": true,
+    "backend": "nccl",
+    "warmup_iters": 3,
+    "measure_iters": 10,
+    "seed": 42
+  },
+  "measurements": [
+    {
+      "params": {
+        "world_size": 4,
+        "embedding_dim": 128
+      },
+      "oom": true,
+      "oom_stage": "train_loop",
+      "oom_per_rank": [
+        true,
+        true,
+        true,
+        true
+      ]
+    }
+  ]
+}

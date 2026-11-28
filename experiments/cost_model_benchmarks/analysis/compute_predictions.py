@@ -94,7 +94,11 @@ def main():
             "in_fit_set": id(r) in fit_set,
             "breakdown": {
                 "T_comp_seconds": breakdown["T_comp"],
+                "T_comm_fwd_seconds": breakdown["T_comm_fwd"],
+                "T_comm_bwd_seconds": breakdown["T_comm_bwd"],
                 "T_comm_seconds": breakdown["T_comm"],
+                "T_gather_fwd_seconds": breakdown["T_gather_fwd"],
+                "T_scatter_bwd_seconds": breakdown["T_scatter_bwd"],
                 "T_buffer_copy_seconds": breakdown["T_buffer_copy"],
                 "T_overhead_seconds": T_overhead,
             },

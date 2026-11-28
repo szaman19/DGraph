@@ -108,7 +108,7 @@ def benchmark_ogb_end_to_end(
         report = {name: np.mean(times[warm_up:]) for name, times in timers.items()}
         print(report)
         os.makedirs(
-            f"{cur_dir}/benchmark_results/benchmark_results",
+            f"{cur_dir}/benchmark_results",
             exist_ok=True,
         )
         with open(
@@ -132,6 +132,7 @@ def main(
     hidden_dims: int = 128,
     dtype: str = "fp32",
     feature_dim: Optional[int] = None,
+    partition: str = "round_robin",
     log_suffix: str = "",
 ):
 
@@ -141,22 +142,36 @@ def main(
         "papers100M",
     ), f"Unsupported dataset '{dataset}'. Choose from: arxiv, products, papers100M."
     assert dtype in _DTYPE_MAP, f"Unsupported dtype '{dtype}'. Choose from: {list(_DTYPE_MAP)}."
+    assert partition in (
+        "round_robin",
+        "block",
+    ), f"Unsupported partition '{partition}'. Choose from: round_robin, block."
 
     num_classes = {"arxiv": 40, "products": 47, "papers100M": 172}[dataset]
 
+    local_rank = int(os.environ.get("LOCAL_RANK", 0))
+    if torch.cuda.is_available():
+        torch.cuda.set_device(local_rank)
+
     comm = Communicator.init_process_group("nccl")
     rank = comm.get_rank()
-    local_rank = rank % torch.cuda.device_count()
+    local_rank = int(os.environ.get("LOCAL_RANK", rank % torch.cuda.device_count()))
     world_size = comm.get_world_size()
 
     torch.cuda.set_device(local_rank)
+    device = torch.device(f"cuda:{local_rank}")
 
     cur_dir = os.path.dirname(os.path.abspath(__file__))
+    cache_dir = (
+        f"{cur_dir}/data/comm_pattern_cache" if dataset == "papers100M" else None
+    )
     dist_dataset = DGraphOGBDataset(
         dname=f"ogbn-{dataset}",
         comm=comm,
         root_dir=f"{cur_dir}/data",
         feature_dim=feature_dim,
+        partition=partition,
+        cache_dir=cache_dir,
     )
 
     benchmark_ogb_end_to_end(
@@ -168,7 +183,7 @@ def main(
         hidden_dims=hidden_dims,
         num_classes=num_classes,
         num_layers=3,
-        device="cuda",
+        device=device,
         rank=rank,
         local_rank=local_rank,
         warm_up=warm_up,

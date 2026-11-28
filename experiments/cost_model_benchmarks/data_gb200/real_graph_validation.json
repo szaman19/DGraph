@@ -1,0 +1,1650 @@
+{
+  "dataset": "ogbn-products",
+  "architecture": {
+    "in_dim": 100,
+    "hidden_dim": 128,
+    "out_dim": 47,
+    "num_layers": 3,
+    "layer_in_dims": [
+      100,
+      128,
+      128
+    ],
+    "layer_out_dims": [
+      128,
+      128,
+      47
+    ],
+    "normalize_adj": true,
+    "dtype": "fp32"
+  },
+  "num_nodes": 2449029,
+  "num_edges_normalized": 126167181,
+  "overhead_per_layer_ms": 0.686282003973194,
+  "nics_per_node": 4,
+  "mape_all": 0.1998554272020514,
+  "mape_distributed_W2_4_8": 0.22182784993970642,
+  "entries": [
+    {
+      "dataset": "ogbn-products",
+      "world_size": 1,
+      "ranks_per_node": 1,
+      "partition": "round_robin",
+      "partition_sha256": "16cb006c706bdc0b",
+      "measured_p50_ms": 80.60982131958008,
+      "measured_mean_ms": 80.62736099243165,
+      "comm_mb_per_step": 0.0,
+      "predicted_step_ms": 75.12666946811825,
+      "predicted_step_ms_mean_rank": 75.12666946811825,
+      "predicted_step_ms_rank0": 75.12666946811825,
+      "absolute_error_ms": 5.483151851461827,
+      "relative_error": 0.0680208907761215,
+      "signed_relative_error": -0.0680208907761215,
+      "bottleneck_rank": 0,
+      "bottleneck_breakdown_ms": {
+        "T_comp_ms": 73.06782345619867,
+        "T_comm_fwd_ms": 0.0,
+        "T_comm_bwd_ms": 0.0,
+        "T_comm_ms": 0.0,
+        "T_gather_fwd_ms": 0.0,
+        "T_scatter_bwd_ms": 0.0,
+        "T_buffer_copy_ms": 0.0,
+        "T_overhead_ms": 2.058846011919582
+      },
+      "per_rank": [
+        {
+          "rank": 0,
+          "n_local": 2449029,
+          "n_halo": 0,
+          "n_edges_local": 126167181,
+          "intra_halo_size": 0,
+          "inter_halo_size": 0,
+          "send_total": 0,
+          "recv_total": 0,
+          "T_comp_ms": 73.06782345619867,
+          "T_comm_fwd_ms": 0.0,
+          "T_comm_bwd_ms": 0.0,
+          "T_comm_ms": 0.0,
+          "T_gather_fwd_ms": 0.0,
+          "T_scatter_bwd_ms": 0.0,
+          "T_buffer_copy_ms": 0.0,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 75.12666946811825,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 20.24957597883648,
+              "T_comm_ms": 0.0,
+              "T_buffer_copy_ms": 0.0,
+              "T_total_no_oh_ms": 20.24957597883648
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 26.409123738681092,
+              "T_comm_ms": 0.0,
+              "T_buffer_copy_ms": 0.0,
+              "T_total_no_oh_ms": 26.409123738681092
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 26.409123738681092,
+              "T_comm_ms": 0.0,
+              "T_buffer_copy_ms": 0.0,
+              "T_total_no_oh_ms": 26.409123738681092
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dataset": "ogbn-products",
+      "world_size": 2,
+      "ranks_per_node": 2,
+      "partition": "metis",
+      "partition_sha256": "3d68409b4fbe13c0",
+      "measured_p50_ms": 44.84366416931152,
+      "measured_mean_ms": 44.860288543701174,
+      "comm_mb_per_step": 573.4426879882812,
+      "predicted_step_ms": 45.87267630375021,
+      "predicted_step_ms_mean_rank": 43.30504654285196,
+      "predicted_step_ms_rank0": 40.73741678195371,
+      "absolute_error_ms": 1.0290121344386876,
+      "relative_error": 0.022946655976941455,
+      "signed_relative_error": 0.022946655976941455,
+      "bottleneck_rank": 1,
+      "bottleneck_breakdown_ms": {
+        "T_comp_ms": 42.126500926152936,
+        "T_comm_fwd_ms": 0.5203442974430939,
+        "T_comm_bwd_ms": 0.5524504009464681,
+        "T_comm_ms": 1.0727946983895618,
+        "T_gather_fwd_ms": 0.3913926848137625,
+        "T_scatter_bwd_ms": 0.2231419824743728,
+        "T_buffer_copy_ms": 0.6145346672881353,
+        "T_overhead_ms": 2.058846011919582
+      },
+      "per_rank": [
+        {
+          "rank": 0,
+          "n_local": 1224514,
+          "n_halo": 224391,
+          "n_edges_local": 56589637,
+          "intra_halo_size": 224391,
+          "inter_halo_size": 0,
+          "send_total": 197869,
+          "recv_total": 224391,
+          "T_comp_ms": 37.04773437238981,
+          "T_comm_fwd_ms": 0.5524504009464681,
+          "T_comm_bwd_ms": 0.5203442974430939,
+          "T_comm_ms": 1.0727946983895618,
+          "T_gather_fwd_ms": 0.35382498335211554,
+          "T_scatter_bwd_ms": 0.20421671590263968,
+          "T_buffer_copy_ms": 0.5580416992547552,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 40.73741678195371,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 10.304909198041944,
+              "T_comm_ms": 0.33079556346784406,
+              "T_buffer_copy_ms": 0.1639143892208383,
+              "T_total_no_oh_ms": 10.799619150730628
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 13.371412587173932,
+              "T_comm_ms": 0.3709995674608589,
+              "T_buffer_copy_ms": 0.19706365501695847,
+              "T_total_no_oh_ms": 13.939475809651748
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 13.371412587173932,
+              "T_comm_ms": 0.3709995674608589,
+              "T_buffer_copy_ms": 0.19706365501695847,
+              "T_total_no_oh_ms": 13.939475809651748
+            }
+          ]
+        },
+        {
+          "rank": 1,
+          "n_local": 1224515,
+          "n_halo": 197869,
+          "n_edges_local": 69577544,
+          "intra_halo_size": 197869,
+          "inter_halo_size": 0,
+          "send_total": 224391,
+          "recv_total": 197869,
+          "T_comp_ms": 42.126500926152936,
+          "T_comm_fwd_ms": 0.5203442974430939,
+          "T_comm_bwd_ms": 0.5524504009464681,
+          "T_comm_ms": 1.0727946983895618,
+          "T_gather_fwd_ms": 0.3913926848137625,
+          "T_scatter_bwd_ms": 0.2231419824743728,
+          "T_buffer_copy_ms": 0.6145346672881353,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 45.87267630375021,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 11.736125484531073,
+              "T_comm_ms": 0.33079556346784406,
+              "T_buffer_copy_ms": 0.1797832004661698,
+              "T_total_no_oh_ms": 12.246704248465086
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 15.195187720810932,
+              "T_comm_ms": 0.3709995674608589,
+              "T_buffer_copy_ms": 0.21737573341098276,
+              "T_total_no_oh_ms": 15.783563021682774
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 15.195187720810932,
+              "T_comm_ms": 0.3709995674608589,
+              "T_buffer_copy_ms": 0.21737573341098276,
+              "T_total_no_oh_ms": 15.783563021682774
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dataset": "ogbn-products",
+      "world_size": 2,
+      "ranks_per_node": 2,
+      "partition": "round_robin",
+      "partition_sha256": "2ef98831cd2bcac7",
+      "measured_p50_ms": 50.10510444641113,
+      "measured_mean_ms": 50.11623481750488,
+      "comm_mb_per_step": 3137.2880249023438,
+      "predicted_step_ms": 54.88904798158337,
+      "predicted_step_ms_mean_rank": 54.88418963494534,
+      "predicted_step_ms_rank0": 54.87933128830733,
+      "absolute_error_ms": 4.783943535172234,
+      "relative_error": 0.09547816710548525,
+      "signed_relative_error": 0.09547816710548525,
+      "bottleneck_rank": 1,
+      "bottleneck_breakdown_ms": {
+        "T_comp_ms": 46.874637776148084,
+        "T_comm_fwd_ms": 1.6788659624462352,
+        "T_comm_bwd_ms": 1.6793332332384947,
+        "T_comm_ms": 3.3581991956847297,
+        "T_gather_fwd_ms": 1.709970562735097,
+        "T_scatter_bwd_ms": 0.8873944350958749,
+        "T_buffer_copy_ms": 2.597364997830972,
+        "T_overhead_ms": 2.058846011919582
+      },
+      "per_rank": [
+        {
+          "rank": 0,
+          "n_local": 1224515,
+          "n_halo": 1155279,
+          "n_edges_local": 63068988,
+          "intra_halo_size": 1155279,
+          "inter_halo_size": 0,
+          "send_total": 1154893,
+          "recv_total": 1155279,
+          "T_comp_ms": 46.86574327899831,
+          "T_comm_fwd_ms": 1.6793332332384947,
+          "T_comm_bwd_ms": 1.6788659624462352,
+          "T_comm_ms": 3.3581991956847297,
+          "T_gather_fwd_ms": 1.7094238040907943,
+          "T_scatter_bwd_ms": 0.8871189976139096,
+          "T_buffer_copy_ms": 2.596542801704704,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 54.87933128830733,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 12.901440511766983,
+              "T_comm_ms": 0.9727631188878351,
+              "T_buffer_copy_ms": 0.7365270584483519,
+              "T_total_no_oh_ms": 14.61073068910317
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 16.982151383615665,
+              "T_comm_ms": 1.1927180383984473,
+              "T_buffer_copy_ms": 0.9300078716281759,
+              "T_total_no_oh_ms": 19.104877293642286
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 16.982151383615665,
+              "T_comm_ms": 1.1927180383984473,
+              "T_buffer_copy_ms": 0.9300078716281759,
+              "T_total_no_oh_ms": 19.104877293642286
+            }
+          ]
+        },
+        {
+          "rank": 1,
+          "n_local": 1224514,
+          "n_halo": 1154893,
+          "n_edges_local": 63098193,
+          "intra_halo_size": 1154893,
+          "inter_halo_size": 0,
+          "send_total": 1155279,
+          "recv_total": 1154893,
+          "T_comp_ms": 46.874637776148084,
+          "T_comm_fwd_ms": 1.6788659624462352,
+          "T_comm_bwd_ms": 1.6793332332384947,
+          "T_comm_ms": 3.3581991956847297,
+          "T_gather_fwd_ms": 1.709970562735097,
+          "T_scatter_bwd_ms": 0.8873944350958749,
+          "T_buffer_copy_ms": 2.597364997830972,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 54.88904798158337,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 12.904006038648847,
+              "T_comm_ms": 0.9727631188878351,
+              "T_buffer_copy_ms": 0.7367580124164048,
+              "T_total_no_oh_ms": 14.613527169953088
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 16.985315868749623,
+              "T_comm_ms": 1.1927180383984473,
+              "T_buffer_copy_ms": 0.9303034927072835,
+              "T_total_no_oh_ms": 19.108337399855355
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 16.985315868749623,
+              "T_comm_ms": 1.1927180383984473,
+              "T_buffer_copy_ms": 0.9303034927072835,
+              "T_total_no_oh_ms": 19.108337399855355
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dataset": "ogbn-products",
+      "world_size": 4,
+      "ranks_per_node": 4,
+      "partition": "metis",
+      "partition_sha256": "1624b4ef6e163a4f",
+      "measured_p50_ms": 23.820159912109375,
+      "measured_mean_ms": 24.66764717102051,
+      "comm_mb_per_step": 641.0964584350586,
+      "predicted_step_ms": 28.334466826621405,
+      "predicted_step_ms_mean_rank": 26.05575507879571,
+      "predicted_step_ms_rank0": 26.679583447581763,
+      "absolute_error_ms": 4.51430691451203,
+      "relative_error": 0.18951623041863405,
+      "signed_relative_error": 0.18951623041863405,
+      "bottleneck_rank": 2,
+      "bottleneck_breakdown_ms": {
+        "T_comp_ms": 24.278885942981034,
+        "T_comm_fwd_ms": 0.6057834302070126,
+        "T_comm_bwd_ms": 0.6336102532683228,
+        "T_comm_ms": 1.2393936834753354,
+        "T_gather_fwd_ms": 0.486358712141817,
+        "T_scatter_bwd_ms": 0.2709824761036343,
+        "T_buffer_copy_ms": 0.7573411882454513,
+        "T_overhead_ms": 2.058846011919582
+      },
+      "per_rank": [
+        {
+          "rank": 0,
+          "n_local": 612257,
+          "n_halo": 235759,
+          "n_edges_local": 33185683,
+          "intra_halo_size": 235759,
+          "inter_halo_size": 0,
+          "send_total": 223348,
+          "recv_total": 235759,
+          "T_comp_ms": 22.891024711635566,
+          "T_comm_fwd_ms": 0.5662118889423341,
+          "T_comm_bwd_ms": 0.5511878013704927,
+          "T_comm_ms": 1.117399690312827,
+          "T_gather_fwd_ms": 0.3899153032956078,
+          "T_scatter_bwd_ms": 0.22239773041818103,
+          "T_buffer_copy_ms": 0.6123130337137889,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 26.679583447581763,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.432448005066106,
+              "T_comm_ms": 0.3433250555811207,
+              "T_buffer_copy_ms": 0.17915914609135336,
+              "T_total_no_oh_ms": 6.9549322067385795
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 8.229288353284732,
+              "T_comm_ms": 0.38703731736585306,
+              "T_buffer_copy_ms": 0.21657694381121775,
+              "T_total_no_oh_ms": 8.832902614461803
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 8.229288353284732,
+              "T_comm_ms": 0.38703731736585306,
+              "T_buffer_copy_ms": 0.21657694381121775,
+              "T_total_no_oh_ms": 8.832902614461803
+            }
+          ]
+        },
+        {
+          "rank": 1,
+          "n_local": 612257,
+          "n_halo": 188723,
+          "n_edges_local": 23403954,
+          "intra_halo_size": 188723,
+          "inter_halo_size": 0,
+          "send_total": 184536,
+          "recv_total": 188723,
+          "T_comp_ms": 18.548981205987605,
+          "T_comm_fwd_ms": 0.5092726428679538,
+          "T_comm_bwd_ms": 0.5042040863726432,
+          "T_comm_ms": 1.0134767292405968,
+          "T_gather_fwd_ms": 0.33493914655292467,
+          "T_scatter_bwd_ms": 0.1947027056771319,
+          "T_buffer_copy_ms": 0.5296418522300567,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 22.150945799377844,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 5.22092487349796,
+              "T_comm_ms": 0.31413321258330335,
+              "T_buffer_copy_ms": 0.15593690410154093,
+              "T_total_no_oh_ms": 5.690994990182805
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 6.664028166244822,
+              "T_comm_ms": 0.34967175832864683,
+              "T_buffer_copy_ms": 0.18685247406425784,
+              "T_total_no_oh_ms": 7.2005523986377264
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 6.664028166244822,
+              "T_comm_ms": 0.34967175832864683,
+              "T_buffer_copy_ms": 0.18685247406425784,
+              "T_total_no_oh_ms": 7.2005523986377264
+            }
+          ]
+        },
+        {
+          "rank": 2,
+          "n_local": 612257,
+          "n_halo": 268448,
+          "n_edges_local": 35977398,
+          "intra_halo_size": 268448,
+          "inter_halo_size": 0,
+          "send_total": 291435,
+          "recv_total": 268448,
+          "T_comp_ms": 24.278885942981034,
+          "T_comm_fwd_ms": 0.6057834302070126,
+          "T_comm_bwd_ms": 0.6336102532683228,
+          "T_comm_ms": 1.2393936834753354,
+          "T_gather_fwd_ms": 0.486358712141817,
+          "T_scatter_bwd_ms": 0.2709824761036343,
+          "T_buffer_copy_ms": 0.7573411882454513,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 28.334466826621405,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.81663119506185,
+              "T_comm_ms": 0.3775930311885669,
+              "T_buffer_copy_ms": 0.21989739174631473,
+              "T_total_no_oh_ms": 7.414121617996732
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 8.731127373959593,
+              "T_comm_ms": 0.43090032614338425,
+              "T_buffer_copy_ms": 0.2687218982495682,
+              "T_total_no_oh_ms": 9.430749598352545
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 8.731127373959593,
+              "T_comm_ms": 0.43090032614338425,
+              "T_buffer_copy_ms": 0.2687218982495682,
+              "T_total_no_oh_ms": 9.430749598352545
+            }
+          ]
+        },
+        {
+          "rank": 3,
+          "n_local": 612258,
+          "n_halo": 251225,
+          "n_edges_local": 33600146,
+          "intra_halo_size": 251225,
+          "inter_halo_size": 0,
+          "send_total": 244836,
+          "recv_total": 251225,
+          "T_comp_ms": 23.178960647576865,
+          "T_comm_fwd_ms": 0.5849341948311506,
+          "T_comm_bwd_ms": 0.5772000158369924,
+          "T_comm_ms": 1.1621342106681432,
+          "T_gather_fwd_ms": 0.42035247881057164,
+          "T_scatter_bwd_ms": 0.2377308926266646,
+          "T_buffer_copy_ms": 0.6580833714372363,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 27.058024241601828,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.510648233981799,
+              "T_comm_ms": 0.35589093208542305,
+              "T_buffer_copy_ms": 0.192015982530524,
+              "T_total_no_oh_ms": 7.058555148597747
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 8.334156206797534,
+              "T_comm_ms": 0.40312163929136,
+              "T_buffer_copy_ms": 0.23303369445335612,
+              "T_total_no_oh_ms": 8.970311540542252
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 8.334156206797534,
+              "T_comm_ms": 0.40312163929136,
+              "T_buffer_copy_ms": 0.23303369445335612,
+              "T_total_no_oh_ms": 8.970311540542252
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dataset": "ogbn-products",
+      "world_size": 4,
+      "ranks_per_node": 4,
+      "partition": "round_robin",
+      "partition_sha256": "0ac8f70967457664",
+      "measured_p50_ms": 32.67376136779785,
+      "measured_mean_ms": 32.68101959228515,
+      "comm_mb_per_step": 4409.02205657959,
+      "predicted_step_ms": 43.08102444193006,
+      "predicted_step_ms_mean_rank": 43.07290858376921,
+      "predicted_step_ms_rank0": 43.0637150055353,
+      "absolute_error_ms": 10.40726307413221,
+      "relative_error": 0.31852050815273614,
+      "signed_relative_error": 0.31852050815273614,
+      "bottleneck_rank": 3,
+      "bottleneck_breakdown_ms": {
+        "T_comp_ms": 32.933798279187876,
+        "T_comm_fwd_ms": 2.2457780142435633,
+        "T_comm_bwd_ms": 2.2467779253171547,
+        "T_comm_ms": 4.4925559395607175,
+        "T_gather_fwd_ms": 2.373943778474803,
+        "T_scatter_bwd_ms": 1.2218804327870922,
+        "T_buffer_copy_ms": 3.595824211261895,
+        "T_overhead_ms": 2.058846011919582
+      },
+      "per_rank": [
+        {
+          "rank": 0,
+          "n_local": 612258,
+          "n_halo": 1622482,
+          "n_edges_local": 31532004,
+          "intra_halo_size": 1622482,
+          "inter_halo_size": 0,
+          "send_total": 1623971,
+          "recv_total": 1622482,
+          "T_comp_ms": 32.91755995175736,
+          "T_comm_fwd_ms": 2.2449039999637415,
+          "T_comm_bwd_ms": 2.2467065030976126,
+          "T_comm_ms": 4.491610503061355,
+          "T_gather_fwd_ms": 2.373860206557669,
+          "T_scatter_bwd_ms": 1.2218383322393305,
+          "T_buffer_copy_ms": 3.5956985387969986,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 43.0637150055353,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 9.008551416812846,
+              "T_comm_ms": 1.291137081634078,
+              "T_buffer_copy_ms": 1.017188782350682,
+              "T_total_no_oh_ms": 11.316877280797607
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 11.954504267472256,
+              "T_comm_ms": 1.6002367107136382,
+              "T_buffer_copy_ms": 1.2892548782231583,
+              "T_total_no_oh_ms": 14.843995856409054
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 11.954504267472256,
+              "T_comm_ms": 1.6002367107136382,
+              "T_buffer_copy_ms": 1.2892548782231583,
+              "T_total_no_oh_ms": 14.843995856409054
+            }
+          ]
+        },
+        {
+          "rank": 1,
+          "n_local": 612257,
+          "n_halo": 1623203,
+          "n_edges_local": 31539946,
+          "intra_halo_size": 1623203,
+          "inter_halo_size": 0,
+          "send_total": 1623114,
+          "recv_total": 1623203,
+          "T_comp_ms": 32.92634584624831,
+          "T_comm_fwd_ms": 2.2457768036974692,
+          "T_comm_bwd_ms": 2.2456690650951097,
+          "T_comm_ms": 4.491445868792579,
+          "T_gather_fwd_ms": 2.372646289049463,
+          "T_scatter_bwd_ms": 1.2212268039438787,
+          "T_buffer_copy_ms": 3.593873092993342,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 43.0705108199538,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 9.010894578422059,
+              "T_comm_ms": 1.2910908360529612,
+              "T_buffer_copy_ms": 1.0166760166754976,
+              "T_total_no_oh_ms": 11.318661431150517
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 11.957725633913126,
+              "T_comm_ms": 1.6001775163698089,
+              "T_buffer_copy_ms": 1.2885985381589222,
+              "T_total_no_oh_ms": 14.846501688441856
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 11.957725633913126,
+              "T_comm_ms": 1.6001775163698089,
+              "T_buffer_copy_ms": 1.2885985381589222,
+              "T_total_no_oh_ms": 14.846501688441856
+            }
+          ]
+        },
+        {
+          "rank": 2,
+          "n_local": 612257,
+          "n_halo": 1624362,
+          "n_edges_local": 31536984,
+          "intra_halo_size": 1624362,
+          "inter_halo_size": 0,
+          "send_total": 1622136,
+          "recv_total": 1624362,
+          "T_comp_ms": 32.93408316596796,
+          "T_comm_fwd_ms": 2.247179826620342,
+          "T_comm_bwd_ms": 2.2444851510152395,
+          "T_comm_ms": 4.4916649776355815,
+          "T_gather_fwd_ms": 2.371260978287473,
+          "T_scatter_bwd_ms": 1.2205289338470855,
+          "T_buffer_copy_ms": 3.591789912134558,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 43.076384067657685,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 9.012867111587328,
+              "T_comm_ms": 1.2911523834807708,
+              "T_buffer_copy_ms": 1.0160908535129178,
+              "T_total_no_oh_ms": 11.320110348581016
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 11.960608027190318,
+              "T_comm_ms": 1.6002562970774052,
+              "T_buffer_copy_ms": 1.2878495293108203,
+              "T_total_no_oh_ms": 14.848713853578545
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 11.960608027190318,
+              "T_comm_ms": 1.6002562970774052,
+              "T_buffer_copy_ms": 1.2878495293108203,
+              "T_total_no_oh_ms": 14.848713853578545
+            }
+          ]
+        },
+        {
+          "rank": 3,
+          "n_local": 612257,
+          "n_halo": 1623204,
+          "n_edges_local": 31558247,
+          "intra_halo_size": 1623204,
+          "inter_halo_size": 0,
+          "send_total": 1624030,
+          "recv_total": 1623204,
+          "T_comp_ms": 32.933798279187876,
+          "T_comm_fwd_ms": 2.2457780142435633,
+          "T_comm_bwd_ms": 2.2467779253171547,
+          "T_comm_ms": 4.4925559395607175,
+          "T_gather_fwd_ms": 2.373943778474803,
+          "T_scatter_bwd_ms": 1.2218804327870922,
+          "T_buffer_copy_ms": 3.595824211261895,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 43.08102444193006,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 9.012987785146983,
+              "T_comm_ms": 1.2914026536844607,
+              "T_buffer_copy_ms": 1.0172240836048663,
+              "T_total_no_oh_ms": 11.32161452243631
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 11.960405247020446,
+              "T_comm_ms": 1.6005766429381285,
+              "T_buffer_copy_ms": 1.2893000638285144,
+              "T_total_no_oh_ms": 14.85028195378709
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 11.960405247020446,
+              "T_comm_ms": 1.6005766429381285,
+              "T_buffer_copy_ms": 1.2893000638285144,
+              "T_total_no_oh_ms": 14.85028195378709
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dataset": "ogbn-products",
+      "world_size": 8,
+      "ranks_per_node": 4,
+      "partition": "metis",
+      "partition_sha256": "6c2af980f7a23c58",
+      "measured_p50_ms": 14.116239547729492,
+      "measured_mean_ms": 14.13843713760376,
+      "comm_mb_per_step": 542.9793090820312,
+      "predicted_step_ms": 18.771739211509082,
+      "predicted_step_ms_mean_rank": 16.675967718575308,
+      "predicted_step_ms_rank0": 14.57308887967236,
+      "absolute_error_ms": 4.65549966377959,
+      "relative_error": 0.3297974398945644,
+      "signed_relative_error": 0.3297974398945644,
+      "bottleneck_rank": 4,
+      "bottleneck_breakdown_ms": {
+        "T_comp_ms": 14.884304593929153,
+        "T_comm_fwd_ms": 0.5083514172904684,
+        "T_comm_bwd_ms": 0.5267129804432918,
+        "T_comm_ms": 1.0350643977337601,
+        "T_gather_fwd_ms": 0.5104203419106502,
+        "T_scatter_bwd_ms": 0.2831038660159347,
+        "T_buffer_copy_ms": 0.7935242079265848,
+        "T_overhead_ms": 2.058846011919582
+      },
+      "per_rank": [
+        {
+          "rank": 0,
+          "n_local": 306128,
+          "n_halo": 113904,
+          "n_edges_local": 13110576,
+          "intra_halo_size": 76166,
+          "inter_halo_size": 37738,
+          "send_total": 101576,
+          "recv_total": 113904,
+          "T_comp_ms": 11.422511414428339,
+          "T_comm_fwd_ms": 0.3735345003587529,
+          "T_comm_bwd_ms": 0.3652633666299511,
+          "T_comm_ms": 0.7387978669887041,
+          "T_gather_fwd_ms": 0.2174285322230011,
+          "T_scatter_bwd_ms": 0.13550505411273336,
+          "T_buffer_copy_ms": 0.3529335863357345,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 14.57308887967236,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 3.2851312446049596,
+              "T_comm_ms": 0.23918215994695322,
+              "T_buffer_copy_ms": 0.10629975076043922,
+              "T_total_no_oh_ms": 3.630613155312352
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 4.068690084911689,
+              "T_comm_ms": 0.2498078535208754,
+              "T_buffer_copy_ms": 0.12331691778764764,
+              "T_total_no_oh_ms": 4.441814856220213
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 4.068690084911689,
+              "T_comm_ms": 0.2498078535208754,
+              "T_buffer_copy_ms": 0.12331691778764764,
+              "T_total_no_oh_ms": 4.441814856220213
+            }
+          ]
+        },
+        {
+          "rank": 1,
+          "n_local": 306129,
+          "n_halo": 209740,
+          "n_edges_local": 20075107,
+          "intra_halo_size": 82501,
+          "inter_halo_size": 127239,
+          "send_total": 227057,
+          "recv_total": 209740,
+          "T_comp_ms": 14.995061783968866,
+          "T_comm_fwd_ms": 0.43675944560341257,
+          "T_comm_bwd_ms": 0.44492570202115095,
+          "T_comm_ms": 0.8816851476245636,
+          "T_gather_fwd_ms": 0.39516900228969765,
+          "T_scatter_bwd_ms": 0.22504435637831066,
+          "T_buffer_copy_ms": 0.6202133586680083,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 18.555806302181022,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 4.2720467086677925,
+              "T_comm_ms": 0.28274399096687897,
+              "T_buffer_copy_ms": 0.181378338494224,
+              "T_total_no_oh_ms": 4.736169038128896
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 5.361507537650536,
+              "T_comm_ms": 0.29947057832884233,
+              "T_buffer_copy_ms": 0.21941751008689214,
+              "T_total_no_oh_ms": 5.88039562606627
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 5.361507537650536,
+              "T_comm_ms": 0.29947057832884233,
+              "T_buffer_copy_ms": 0.21941751008689214,
+              "T_total_no_oh_ms": 5.88039562606627
+            }
+          ]
+        },
+        {
+          "rank": 2,
+          "n_local": 306128,
+          "n_halo": 132024,
+          "n_edges_local": 11020249,
+          "intra_halo_size": 101165,
+          "inter_halo_size": 30859,
+          "send_total": 137832,
+          "recv_total": 132024,
+          "T_comp_ms": 10.711985646907586,
+          "T_comm_fwd_ms": 0.4032796479750932,
+          "T_comm_bwd_ms": 0.4060445352536433,
+          "T_comm_ms": 0.8093241832287364,
+          "T_gather_fwd_ms": 0.2687841835386437,
+          "T_scatter_bwd_ms": 0.16137619749651871,
+          "T_buffer_copy_ms": 0.4301603810351624,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 14.010316223091065,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 3.0824049001007583,
+              "T_comm_ms": 0.2567869917934549,
+              "T_buffer_copy_ms": 0.1279926706198291,
+              "T_total_no_oh_ms": 3.467184562514042
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 3.8147903734034134,
+              "T_comm_ms": 0.2762685957176408,
+              "T_buffer_copy_ms": 0.15108385520766665,
+              "T_total_no_oh_ms": 4.24214282432872
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 3.8147903734034134,
+              "T_comm_ms": 0.2762685957176408,
+              "T_buffer_copy_ms": 0.15108385520766665,
+              "T_total_no_oh_ms": 4.24214282432872
+            }
+          ]
+        },
+        {
+          "rank": 3,
+          "n_local": 306129,
+          "n_halo": 216154,
+          "n_edges_local": 12383705,
+          "intra_halo_size": 126017,
+          "inter_halo_size": 90137,
+          "send_total": 206971,
+          "recv_total": 216154,
+          "T_comp_ms": 11.915740891775222,
+          "T_comm_fwd_ms": 0.43336413950159414,
+          "T_comm_bwd_ms": 0.43224196327251535,
+          "T_comm_ms": 0.8656061027741095,
+          "T_gather_fwd_ms": 0.3667177221615534,
+          "T_scatter_bwd_ms": 0.2107116173556189,
+          "T_buffer_copy_ms": 0.5774293395171723,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 15.417622345986086,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 3.40595729217065,
+              "T_comm_ms": 0.2725965197556383,
+              "T_buffer_copy_ms": 0.16936035558668583,
+              "T_total_no_oh_ms": 3.847914167512974
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 4.254891799802286,
+              "T_comm_ms": 0.2965047915092356,
+              "T_buffer_copy_ms": 0.20403449196524326,
+              "T_total_no_oh_ms": 4.755431083276765
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 4.254891799802286,
+              "T_comm_ms": 0.2965047915092356,
+              "T_buffer_copy_ms": 0.20403449196524326,
+              "T_total_no_oh_ms": 4.755431083276765
+            }
+          ]
+        },
+        {
+          "rank": 4,
+          "n_local": 306128,
+          "n_halo": 291456,
+          "n_edges_local": 18252982,
+          "intra_halo_size": 187962,
+          "inter_halo_size": 103494,
+          "send_total": 308422,
+          "recv_total": 291456,
+          "T_comp_ms": 14.884304593929153,
+          "T_comm_fwd_ms": 0.5083514172904684,
+          "T_comm_bwd_ms": 0.5267129804432918,
+          "T_comm_ms": 1.0350643977337601,
+          "T_gather_fwd_ms": 0.5104203419106502,
+          "T_scatter_bwd_ms": 0.2831038660159347,
+          "T_buffer_copy_ms": 0.7935242079265848,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 18.771739211509082,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 4.226772762052629,
+              "T_comm_ms": 0.3201971644072256,
+              "T_buffer_copy_ms": 0.23006116131966686,
+              "T_total_no_oh_ms": 4.7770310877795215
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 5.328765915938261,
+              "T_comm_ms": 0.35743361666326734,
+              "T_buffer_copy_ms": 0.281731523303459,
+              "T_total_no_oh_ms": 5.967931055904987
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 5.328765915938261,
+              "T_comm_ms": 0.35743361666326734,
+              "T_buffer_copy_ms": 0.281731523303459,
+              "T_total_no_oh_ms": 5.967931055904987
+            }
+          ]
+        },
+        {
+          "rank": 5,
+          "n_local": 306129,
+          "n_halo": 224301,
+          "n_edges_local": 19330591,
+          "intra_halo_size": 154319,
+          "inter_halo_size": 69982,
+          "send_total": 219990,
+          "recv_total": 224301,
+          "T_comp_ms": 14.804543029474079,
+          "T_comm_fwd_ms": 0.46762501505217485,
+          "T_comm_bwd_ms": 0.4625504058263945,
+          "T_comm_ms": 0.9301754208785693,
+          "T_gather_fwd_ms": 0.3851587863848089,
+          "T_scatter_bwd_ms": 0.22000156703880241,
+          "T_buffer_copy_ms": 0.6051603534236113,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 18.398724815695843,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 4.2160065753670874,
+              "T_comm_ms": 0.2907339686613854,
+              "T_buffer_copy_ms": 0.17714996623456192,
+              "T_total_no_oh_ms": 4.683890510263034
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 5.294268227053496,
+              "T_comm_ms": 0.3197207261085919,
+              "T_buffer_copy_ms": 0.2140051935945247,
+              "T_total_no_oh_ms": 5.827994146756612
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 5.294268227053496,
+              "T_comm_ms": 0.3197207261085919,
+              "T_buffer_copy_ms": 0.2140051935945247,
+              "T_total_no_oh_ms": 5.827994146756612
+            }
+          ]
+        },
+        {
+          "rank": 6,
+          "n_local": 306129,
+          "n_halo": 222290,
+          "n_edges_local": 17393313,
+          "intra_halo_size": 163361,
+          "inter_halo_size": 58929,
+          "send_total": 215791,
+          "recv_total": 222290,
+          "T_comp_ms": 14.000956201842232,
+          "T_comm_fwd_ms": 0.47857077283354543,
+          "T_comm_bwd_ms": 0.4766847420191929,
+          "T_comm_ms": 0.9552555148527383,
+          "T_gather_fwd_ms": 0.37921101553655245,
+          "T_scatter_bwd_ms": 0.21700529246166997,
+          "T_buffer_copy_ms": 0.5962163079982225,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 17.611274036612777,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 3.9906284734086617,
+              "T_comm_ms": 0.29777893887884865,
+              "T_buffer_copy_ms": 0.17463759392405942,
+              "T_total_no_oh_ms": 4.46304500621157
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 5.005163864216785,
+              "T_comm_ms": 0.3287382879869448,
+              "T_buffer_copy_ms": 0.21078935703708152,
+              "T_total_no_oh_ms": 5.544691509240811
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 5.005163864216785,
+              "T_comm_ms": 0.3287382879869448,
+              "T_buffer_copy_ms": 0.21078935703708152,
+              "T_total_no_oh_ms": 5.544691509240811
+            }
+          ]
+        },
+        {
+          "rank": 7,
+          "n_local": 306129,
+          "n_halo": 189443,
+          "n_edges_local": 14600658,
+          "intra_halo_size": 134261,
+          "inter_halo_size": 55182,
+          "send_total": 181673,
+          "recv_total": 189443,
+          "T_comp_ms": 12.611493539427382,
+          "T_comm_fwd_ms": 0.44334388150000376,
+          "T_comm_bwd_ms": 0.4319429583873131,
+          "T_comm_ms": 0.8752868398873169,
+          "T_gather_fwd_ms": 0.3308837838621512,
+          "T_scatter_bwd_ms": 0.1926597587577868,
+          "T_buffer_copy_ms": 0.523543542619938,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 16.06916993385422,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 3.6060228268811065,
+              "T_comm_ms": 0.27531582793350556,
+              "T_buffer_copy_ms": 0.15422389578409187,
+              "T_total_no_oh_ms": 4.035562550598704
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 4.502735356273138,
+              "T_comm_ms": 0.29998550597690565,
+              "T_buffer_copy_ms": 0.18465982341792303,
+              "T_total_no_oh_ms": 4.987380685667967
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 4.502735356273138,
+              "T_comm_ms": 0.29998550597690565,
+              "T_buffer_copy_ms": 0.18465982341792303,
+              "T_total_no_oh_ms": 4.987380685667967
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "dataset": "ogbn-products",
+      "world_size": 8,
+      "ranks_per_node": 4,
+      "partition": "round_robin",
+      "partition_sha256": "0d282f4a8a8abfb5",
+      "measured_p50_ms": 23.985440254211426,
+      "measured_mean_ms": 26.102028732299804,
+      "comm_mb_per_step": 4634.360004425049,
+      "predicted_step_ms": 32.97297895371537,
+      "predicted_step_ms_mean_rank": 32.95261724569227,
+      "predicted_step_ms_rank0": 32.9344016551396,
+      "absolute_error_ms": 8.987538699503943,
+      "relative_error": 0.37470809808987715,
+      "signed_relative_error": 0.37470809808987715,
+      "bottleneck_rank": 7,
+      "bottleneck_breakdown_ms": {
+        "T_comp_ms": 24.809291794365944,
+        "T_comm_fwd_ms": 1.1660350573955043,
+        "T_comm_bwd_ms": 1.1665931191448087,
+        "T_comm_ms": 2.332628176540313,
+        "T_gather_fwd_ms": 2.491241921828961,
+        "T_scatter_bwd_ms": 1.2809710490605717,
+        "T_buffer_copy_ms": 3.772212970889533,
+        "T_overhead_ms": 2.058846011919582
+      },
+      "per_rank": [
+        {
+          "rank": 0,
+          "n_local": 306129,
+          "n_halo": 1704589,
+          "n_edges_local": 15753211,
+          "intra_halo_size": 730571,
+          "inter_halo_size": 974018,
+          "send_total": 1707297,
+          "recv_total": 1704589,
+          "T_comp_ms": 24.770421393602472,
+          "T_comm_fwd_ms": 1.1652046227750639,
+          "T_comm_bwd_ms": 1.166743226860457,
+          "T_comm_ms": 2.3319478496355206,
+          "T_gather_fwd_ms": 2.4918892500684593,
+          "T_scatter_bwd_ms": 1.2812971499135721,
+          "T_buffer_copy_ms": 3.7731863999820314,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 32.9344016551396,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.75885556151965,
+              "T_comm_ms": 0.6844902688740123,
+              "T_buffer_copy_ms": 1.0670449231329946,
+              "T_total_no_oh_ms": 8.510390753526657
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 9.005782916041412,
+              "T_comm_ms": 0.8237287903807543,
+              "T_buffer_copy_ms": 1.3530707384245184,
+              "T_total_no_oh_ms": 11.182582444846686
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 9.005782916041412,
+              "T_comm_ms": 0.8237287903807543,
+              "T_buffer_copy_ms": 1.3530707384245184,
+              "T_total_no_oh_ms": 11.182582444846686
+            }
+          ]
+        },
+        {
+          "rank": 1,
+          "n_local": 306129,
+          "n_halo": 1705496,
+          "n_edges_local": 15789224,
+          "intra_halo_size": 731202,
+          "inter_halo_size": 974294,
+          "send_total": 1706432,
+          "recv_total": 1705496,
+          "T_comp_ms": 24.792069167115077,
+          "T_comm_fwd_ms": 1.1659684773603378,
+          "T_comm_bwd_ms": 1.166021741388471,
+          "T_comm_ms": 2.331990218748809,
+          "T_gather_fwd_ms": 2.49066400077488,
+          "T_scatter_bwd_ms": 1.280679913069271,
+          "T_buffer_copy_ms": 3.7713439138441505,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 32.95424931162762,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.764779200724162,
+              "T_comm_ms": 0.6845021703103291,
+              "T_buffer_copy_ms": 1.0665273708470728,
+              "T_total_no_oh_ms": 8.515808741881562
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 9.013644983195459,
+              "T_comm_ms": 0.8237440242192399,
+              "T_buffer_copy_ms": 1.3524082714985388,
+              "T_total_no_oh_ms": 11.189797278913238
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 9.013644983195459,
+              "T_comm_ms": 0.8237440242192399,
+              "T_buffer_copy_ms": 1.3524082714985388,
+              "T_total_no_oh_ms": 11.189797278913238
+            }
+          ]
+        },
+        {
+          "rank": 2,
+          "n_local": 306129,
+          "n_halo": 1708891,
+          "n_edges_local": 15755149,
+          "intra_halo_size": 732601,
+          "inter_halo_size": 976290,
+          "send_total": 1704520,
+          "recv_total": 1708891,
+          "T_comp_ms": 24.80440174979967,
+          "T_comm_fwd_ms": 1.1676620313457544,
+          "T_comm_bwd_ms": 1.1650859892578582,
+          "T_comm_ms": 2.3327480206036126,
+          "T_gather_fwd_ms": 2.4879557040704583,
+          "T_scatter_bwd_ms": 1.279315569894354,
+          "T_buffer_copy_ms": 3.767271273964812,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 32.96326705628768,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.767655007363282,
+              "T_comm_ms": 0.6847150359998808,
+              "T_buffer_copy_ms": 1.0653833708809666,
+              "T_total_no_oh_ms": 8.51775341424413
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 9.018373371218194,
+              "T_comm_ms": 0.8240164923018659,
+              "T_buffer_copy_ms": 1.3509439515419228,
+              "T_total_no_oh_ms": 11.193333815061983
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 9.018373371218194,
+              "T_comm_ms": 0.8240164923018659,
+              "T_buffer_copy_ms": 1.3509439515419228,
+              "T_total_no_oh_ms": 11.193333815061983
+            }
+          ]
+        },
+        {
+          "rank": 3,
+          "n_local": 306129,
+          "n_halo": 1706269,
+          "n_edges_local": 15742826,
+          "intra_halo_size": 731109,
+          "inter_halo_size": 975160,
+          "send_total": 1707491,
+          "recv_total": 1706269,
+          "T_comp_ms": 24.779158854043295,
+          "T_comm_fwd_ms": 1.1658558965736017,
+          "T_comm_bwd_ms": 1.1668400705479718,
+          "T_comm_ms": 2.3326959671215732,
+          "T_gather_fwd_ms": 2.4921640458637824,
+          "T_scatter_bwd_ms": 1.2814355822231607,
+          "T_buffer_copy_ms": 3.7735996280869433,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 32.944300461171395,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.761018736349931,
+              "T_comm_ms": 0.684700414235263,
+              "T_buffer_copy_ms": 1.067160998443363,
+              "T_total_no_oh_ms": 8.512880149028557
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 9.009070058846683,
+              "T_comm_ms": 0.8239977764431552,
+              "T_buffer_copy_ms": 1.3532193148217904,
+              "T_total_no_oh_ms": 11.186287150111628
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 9.009070058846683,
+              "T_comm_ms": 0.8239977764431552,
+              "T_buffer_copy_ms": 1.3532193148217904,
+              "T_total_no_oh_ms": 11.186287150111628
+            }
+          ]
+        },
+        {
+          "rank": 4,
+          "n_local": 306129,
+          "n_halo": 1704934,
+          "n_edges_local": 15778793,
+          "intra_halo_size": 730559,
+          "inter_halo_size": 974375,
+          "send_total": 1706245,
+          "recv_total": 1704934,
+          "T_comp_ms": 24.783489810727463,
+          "T_comm_fwd_ms": 1.1651900962219368,
+          "T_comm_bwd_ms": 1.1662190604017826,
+          "T_comm_ms": 2.331409156623719,
+          "T_gather_fwd_ms": 2.4903991202917592,
+          "T_scatter_bwd_ms": 1.2805464757399252,
+          "T_buffer_copy_ms": 3.770945596031684,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 32.94469057530245,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.762466671779892,
+              "T_comm_ms": 0.6843389506122702,
+              "T_buffer_copy_ms": 1.0664154838210993,
+              "T_total_no_oh_ms": 8.513221106213262
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 9.010511569473787,
+              "T_comm_ms": 0.8235351030057245,
+              "T_buffer_copy_ms": 1.3522650561052925,
+              "T_total_no_oh_ms": 11.186311728584803
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 9.010511569473787,
+              "T_comm_ms": 0.8235351030057245,
+              "T_buffer_copy_ms": 1.3522650561052925,
+              "T_total_no_oh_ms": 11.186311728584803
+            }
+          ]
+        },
+        {
+          "rank": 5,
+          "n_local": 306128,
+          "n_halo": 1707148,
+          "n_edges_local": 15750722,
+          "intra_halo_size": 731433,
+          "inter_halo_size": 975715,
+          "send_total": 1705945,
+          "recv_total": 1707148,
+          "T_comp_ms": 24.789145081772038,
+          "T_comm_fwd_ms": 1.166248113508037,
+          "T_comm_bwd_ms": 1.1654588374547905,
+          "T_comm_ms": 2.331706950962827,
+          "T_gather_fwd_ms": 2.489974178340228,
+          "T_scatter_bwd_ms": 1.2803324051580867,
+          "T_buffer_copy_ms": 3.7703065834983156,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 32.95000462815276,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.763671686560732,
+              "T_comm_ms": 0.6844226007075255,
+              "T_buffer_copy_ms": 1.0662359859184676,
+              "T_total_no_oh_ms": 8.514330273186726
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 9.012736697605654,
+              "T_comm_ms": 0.823642175127651,
+              "T_buffer_copy_ms": 1.352035298789924,
+              "T_total_no_oh_ms": 11.188414171523231
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 9.012736697605654,
+              "T_comm_ms": 0.823642175127651,
+              "T_buffer_copy_ms": 1.352035298789924,
+              "T_total_no_oh_ms": 11.188414171523231
+            }
+          ]
+        },
+        {
+          "rank": 6,
+          "n_local": 306128,
+          "n_halo": 1706546,
+          "n_edges_local": 15781835,
+          "intra_halo_size": 731470,
+          "inter_halo_size": 975076,
+          "send_total": 1705451,
+          "recv_total": 1706546,
+          "T_comp_ms": 24.79715691181054,
+          "T_comm_fwd_ms": 1.1662929037135126,
+          "T_comm_bwd_ms": 1.1654951538376088,
+          "T_comm_ms": 2.3317880575511216,
+          "T_gather_fwd_ms": 2.4892744405933747,
+          "T_scatter_bwd_ms": 1.2799799022666594,
+          "T_buffer_copy_ms": 3.769254342860034,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 32.957045324141276,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.766026535812968,
+              "T_comm_ms": 0.6844453834570462,
+              "T_buffer_copy_ms": 1.065940412705467,
+              "T_total_no_oh_ms": 8.51641233197548
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 9.015565187998785,
+              "T_comm_ms": 0.8236713370470377,
+              "T_buffer_copy_ms": 1.3516569650772834,
+              "T_total_no_oh_ms": 11.190893490123106
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 9.015565187998785,
+              "T_comm_ms": 0.8236713370470377,
+              "T_buffer_copy_ms": 1.3516569650772834,
+              "T_total_no_oh_ms": 11.190893490123106
+            }
+          ]
+        },
+        {
+          "rank": 7,
+          "n_local": 306128,
+          "n_halo": 1706348,
+          "n_edges_local": 15815421,
+          "intra_halo_size": 731257,
+          "inter_halo_size": 975091,
+          "send_total": 1706840,
+          "recv_total": 1706348,
+          "T_comp_ms": 24.809291794365944,
+          "T_comm_fwd_ms": 1.1660350573955043,
+          "T_comm_bwd_ms": 1.1665931191448087,
+          "T_comm_ms": 2.332628176540313,
+          "T_gather_fwd_ms": 2.491241921828961,
+          "T_scatter_bwd_ms": 1.2809710490605717,
+          "T_buffer_copy_ms": 3.772212970889533,
+          "T_overhead_ms": 2.058846011919582,
+          "T_step_ms": 32.97297895371537,
+          "layers": [
+            {
+              "layer": 1,
+              "in_dim": 100,
+              "out_dim": 128,
+              "T_comp_ms": 6.769469526915498,
+              "T_comm_ms": 0.6846813719371562,
+              "T_buffer_copy_ms": 1.0667714879946524,
+              "T_total_no_oh_ms": 8.520922386847307
+            },
+            {
+              "layer": 2,
+              "in_dim": 128,
+              "out_dim": 128,
+              "T_comp_ms": 9.019911133725225,
+              "T_comm_ms": 0.8239734023015785,
+              "T_buffer_copy_ms": 1.3527207414474403,
+              "T_total_no_oh_ms": 11.196605277474243
+            },
+            {
+              "layer": 3,
+              "in_dim": 128,
+              "out_dim": 47,
+              "T_comp_ms": 9.019911133725225,
+              "T_comm_ms": 0.8239734023015785,
+              "T_buffer_copy_ms": 1.3527207414474403,
+              "T_total_no_oh_ms": 11.196605277474243
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "metis_vs_round_robin_ratios": [
+    {
+      "world_size": 2,
+      "measured_rr_over_metis_ratio": 1.117328509490985,
+      "predicted_rr_over_metis_ratio": 1.1965521178256617,
+      "measured_metis_vs_rr_ratio": 0.894991930757736,
+      "predicted_metis_vs_rr_ratio": 0.8357345953448059,
+      "ratio_relative_error": 0.07090449018504694
+    },
+    {
+      "world_size": 4,
+      "measured_rr_over_metis_ratio": 1.37168522328801,
+      "predicted_rr_over_metis_ratio": 1.520445918588934,
+      "measured_metis_vs_rr_ratio": 0.7290302345044888,
+      "predicted_metis_vs_rr_ratio": 0.6577017885174505,
+      "ratio_relative_error": 0.10845104458028357
+    },
+    {
+      "world_size": 8,
+      "measured_rr_over_metis_ratio": 1.6991380865358956,
+      "predicted_rr_over_metis_ratio": 1.7565223223162727,
+      "measured_metis_vs_rr_ratio": 0.5885336853573462,
+      "predicted_metis_vs_rr_ratio": 0.5693067416765478,
+      "ratio_relative_error": 0.03377255576524022
+    }
+  ]
+}

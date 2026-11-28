@@ -92,7 +92,7 @@ def main():
             continue
         xb, med, q25, q75 = load_measurements(files)
         color = COLORS[mode]
-        label = "NVLink (intra)" if mode == "intra" else "InfiniBand (inter)"
+        label = "NVLink (intra)" if mode == "intra" else "NVL72 MNNVL (inter)"
 
         yerr_lo = med - q25
         yerr_hi = q75 - med
@@ -136,7 +136,7 @@ def main():
     print(f"[plot_pingpong] Saved {out}.pdf and {out}.png")
     print(
         "Caption: Log-log plot of one-way network transfer time vs. message size "
-        "for intra-node (NVLink) and inter-node (InfiniBand) communication. "
+        "for intra-node (NVLink) and inter-node (NVL72 MNNVL) communication. "
         "Points show medians; error bars span the 25th--75th percentile (IQR). "
         "Dashed lines show linear-latency fits $T = t_L + s/B$. "
         "Right panel shows residuals (\\%) from the fit."

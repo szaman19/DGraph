@@ -192,6 +192,33 @@ def main():
         ).astype(int)
     ).tolist()
 
+    # Pre-warmup GPU clocks, cuBLAS, and cuSPARSE descriptors so the very first
+    # sweep point is not polluted by cold-start JIT/descriptor-creation overhead.
+    if device.type == "cuda":
+        _wv = min(50_000, max(1_000, args.fixed_value if args.sweep == "edges" else args.sweep_max))
+        _we = min(500_000, max(10_000, args.fixed_value if args.sweep == "vertices" else args.sweep_max))
+        _wx = torch.randn(_wv, F, device=device, requires_grad=True)
+        _wei = erdos_renyi_edges(_wv, _we, device)
+        _wea = torch.randn(_we, F, device=device) if args.model == "edge" else None
+        _wadj = (
+            build_sparse_adj(_wei, _wv, device, args.sparse_format)
+            if args.model == "gcn_spmm"
+            else None
+        )
+        for _ in range(10):
+            if _wx.grad is not None:
+                _wx.grad.zero_()
+            if args.model == "gcn":
+                _wo = model(_wx, _wei)
+            elif args.model == "gcn_spmm":
+                _wo = model(_wx, _wadj)
+            else:
+                _wo = model(_wx, _wei, _wea)
+            _wo.sum().backward()
+        torch.cuda.synchronize()
+        del _wx, _wei, _wea, _wadj, _wo
+        torch.cuda.empty_cache()
+
     measurements = []
     for val in sweep_vals:
         if args.sweep == "vertices":

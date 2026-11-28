@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 @dataclass
 class ModelConfig:
+    model_type: str = "rgat"  # "rgat" or "rgcn"
     hidden_channels: int = 2
     dropout: float = 0.5
     num_layers: int = 2

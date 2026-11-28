@@ -11,6 +11,7 @@
 # https://github.com/LBANN and https://github.com/LLNL/LBANN.
 #
 # SPDX-License-Identifier: (Apache-2.0)
+from __future__ import annotations
 from typing import Optional
 import torch
 import torch.distributed as dist
@@ -20,11 +21,14 @@ from DGraph.distributed.RankLocalOps import (
     RankLocalMaskedScatter,
     RankLocalRenumberingWithMapping,
 )
-import mpi4py
+try:
+    import mpi4py
 
-mpi4py.rc.initialize = False
-
-from mpi4py import MPI
+    mpi4py.rc.initialize = False
+    from mpi4py import MPI
+except ImportError:
+    mpi4py = None
+    MPI = None
 import warnings
 from torch.autograd import Function
 from functools import reduce
@@ -266,6 +270,10 @@ class MPIBackendEngine(BackendEngine):
         self.init_process_group(ranks_per_graph, *args, **kwargs)
 
     def init_process_group(self, ranks_per_graph=-1, *args, **kwargs):
+        if MPI is None:
+            raise ImportError(
+                "mpi4py is required for the MPI backend. See HOW_TO_RUN.md §7."
+            )
         if not MPIBackendEngine._is_initialized:
             # We want both NCCL and MPI to be initialized
 
@@ -290,9 +298,7 @@ class MPIBackendEngine(BackendEngine):
                 assert (
                     MPIBackendEngine._world_size % ranks_per_graph == 0
                 ), f"World size {MPIBackendEngine._world_size} not divisible by ranks per graph {ranks_per_graph}"
-                MPIBackendEngine._partition_size = (
-                    MPIBackendEngine._world_size // ranks_per_graph
-                )
+                MPIBackendEngine._partition_size = ranks_per_graph
                 MPIBackendEngine._local_rank = (
                     MPIBackendEngine._global_rank % ranks_per_graph
                 )
@@ -320,25 +326,101 @@ class MPIBackendEngine(BackendEngine):
                     "NCCL already initialized. Skipping initialization of NCCL."
                 )
 
-                if "SKIP_NCCL_ASSERT" not in kwargs:
-                    if kwargs["SKIP_NCCL_ASSERT"] is not True:
-                        assert dist.get_rank() == self._comm.Get_rank(), (
-                            f"Rank mismatch between NCCL and MPI. NCCL Rank: {dist.get_rank()},"
-                            + f"MPI Rank: {self._comm.Get_rank()}. This may cause undefined behavior."
-                            + "Either use DGraph to initialize NCCL using the Keyword arguments or"
-                            + "pass SKIP_NCCL_ASSERT to the DGraph communicator."
-                        )
+                if not kwargs.get("SKIP_NCCL_ASSERT", False):
+                    assert dist.get_rank() == self._comm.Get_rank(), (
+                        f"Rank mismatch between NCCL and MPI. NCCL Rank: {dist.get_rank()},"
+                        + f"MPI Rank: {self._comm.Get_rank()}. This may cause undefined behavior."
+                        + "Either use DGraph to initialize NCCL using the Keyword arguments or"
+                        + "pass SKIP_NCCL_ASSERT to the DGraph communicator."
+                    )
 
-                        assert dist.get_world_size() == self._comm.Get_size(), (
-                            f"World size mismatch between NCCL and MPI. NCCL World Size: {dist.get_world_size()}, "
-                            f"MPI World Size: {self._comm.Get_size()}"
-                        )
+                    assert dist.get_world_size() == self._comm.Get_size(), (
+                        f"World size mismatch between NCCL and MPI. NCCL World Size: {dist.get_world_size()}, "
+                        f"MPI World Size: {self._comm.Get_size()}"
+                    )
 
     def finalize(self):
-        if self._initialized:
-            MPI.Finalize()
+        if MPIBackendEngine._is_initialized:
+            if MPI.Is_initialized() and not MPI.Is_finalized():
+                MPI.Finalize()
+            MPIBackendEngine._is_initialized = False
 
-            MPIBackendEngine._initialized = False
+    def barrier(self) -> None:
+        assert MPIBackendEngine._is_initialized, "MPIBackendEngine not initialized"
+        assert self._comm is not None, "MPI communicator not initialized"
+        self._comm.Barrier()
+
+    def allocate_buffer(
+        self,
+        size: tuple[int, ...],
+        dtype: torch.dtype,
+        device: torch.device,
+    ) -> torch.Tensor:
+        return torch.empty(size, dtype=dtype, device=device)
+
+    def put(
+        self,
+        send_buffer: torch.Tensor,
+        recv_buffer: torch.Tensor,
+        send_offsets: torch.Tensor,
+        recv_offsets: torch.Tensor,
+        remote_offsets: Optional[torch.Tensor] = None,
+    ) -> None:
+        """One-sided MPI RMA halo exchange using ``MPI.Win.Create`` + ``Put``.
+
+        Uses ``MPI.BYTE`` with ``disp_unit=1`` so arbitrary PyTorch dtypes
+        (including ``float16`` and ``bfloat16``) are transferred without
+        dtype-specific MPI type bindings. Requires CUDA-aware MPI when buffers
+        reside on CUDA devices.
+        """
+        _ = recv_offsets
+        if remote_offsets is None:
+            raise ValueError(
+                "MPIBackendEngine.put() requires remote_offsets "
+                "(comm_pattern.put_forward_remote_offset / put_backward_remote_offset)."
+            )
+
+        send_buf = send_buffer.contiguous()
+        recv_is_contig = recv_buffer.is_contiguous()
+        recv_buf = recv_buffer if recv_is_contig else torch.empty_like(recv_buffer)
+
+        if send_buf.is_cuda or recv_buf.is_cuda:
+            torch.cuda.synchronize()
+
+        row_elems = send_buf.shape[1] if send_buf.ndim == 2 else 1
+        row_bytes = row_elems * send_buf.element_size()
+
+        send_bytes = send_buf.reshape(-1).view(torch.uint8)
+        recv_bytes = recv_buf.reshape(-1).view(torch.uint8)
+
+        comm = self._comm if self._comm is not None else MPI.COMM_WORLD
+        win = MPI.Win.Create(recv_bytes, disp_unit=1, comm=comm)
+        try:
+            win.Fence()
+            send_off = send_offsets.tolist()
+            remote_off = remote_offsets.tolist()
+            world_size = len(send_off) - 1
+
+            for pe in range(world_size):
+                s0 = int(send_off[pe])
+                count = int(send_off[pe + 1]) - s0
+                if count <= 0:
+                    continue
+                nbytes = count * row_bytes
+                src_start = s0 * row_bytes
+                dst_disp = int(remote_off[pe]) * row_bytes
+                target_rank = self.to_global_rank(pe)
+                win.Put(
+                    [send_bytes[src_start : src_start + nbytes], MPI.BYTE],
+                    target_rank=target_rank,
+                    target=(dst_disp, nbytes, MPI.BYTE),
+                )
+            win.Fence()
+        finally:
+            win.Free()
+
+        if not recv_is_contig:
+            recv_buffer.copy_(recv_buf)
 
     @staticmethod
     def Malloc(size: int, device: torch.device):

@@ -1,0 +1,118 @@
+{
+  "overhead_seconds": 0.000686282003973194,
+  "fit_filter": "world_size < 8",
+  "nics_per_node": 4,
+  "num_fit_points": 18,
+  "num_held_out": 9,
+  "in_sample_mape": 0.07864096095526385,
+  "fit_subset_runs": [
+    {
+      "source_file": "data_gb200/e2e_K2_edge_F128_N1000000.json",
+      "world_size": 2,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.12894441223144532
+    },
+    {
+      "source_file": "data_gb200/e2e_K2_edge_F128_N100000.json",
+      "world_size": 2,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.013751264095306397
+    },
+    {
+      "source_file": "data_gb200/e2e_K2_edge_F128_N10000.json",
+      "world_size": 2,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.0027324639558792114
+    },
+    {
+      "source_file": "data_gb200/e2e_K2_gcn_F128_N1000000.json",
+      "world_size": 2,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.034986398696899415
+    },
+    {
+      "source_file": "data_gb200/e2e_K2_gcn_F128_N100000.json",
+      "world_size": 2,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.004389775991439819
+    },
+    {
+      "source_file": "data_gb200/e2e_K2_gcn_F128_N10000.json",
+      "world_size": 2,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.001663599967956543
+    },
+    {
+      "source_file": "data_gb200/e2e_K2_gcn_spmm_F128_N1000000.json",
+      "world_size": 2,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.009172159671783447
+    },
+    {
+      "source_file": "data_gb200/e2e_K2_gcn_spmm_F128_N100000.json",
+      "world_size": 2,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.002130079984664917
+    },
+    {
+      "source_file": "data_gb200/e2e_K2_gcn_spmm_F128_N10000.json",
+      "world_size": 2,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.0019999200105667112
+    },
+    {
+      "source_file": "data_gb200/e2e_K4_edge_F128_N1000000.json",
+      "world_size": 4,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.0634691047668457
+    },
+    {
+      "source_file": "data_gb200/e2e_K4_edge_F128_N100000.json",
+      "world_size": 4,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.007851376056671142
+    },
+    {
+      "source_file": "data_gb200/e2e_K4_edge_F128_N10000.json",
+      "world_size": 4,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.00223033595085144
+    },
+    {
+      "source_file": "data_gb200/e2e_K4_gcn_F128_N1000000.json",
+      "world_size": 4,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.01925883197784424
+    },
+    {
+      "source_file": "data_gb200/e2e_K4_gcn_F128_N100000.json",
+      "world_size": 4,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.002750704050064087
+    },
+    {
+      "source_file": "data_gb200/e2e_K4_gcn_F128_N10000.json",
+      "world_size": 4,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.0016313599944114685
+    },
+    {
+      "source_file": "data_gb200/e2e_K4_gcn_spmm_F128_N1000000.json",
+      "world_size": 4,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.007344239950180053
+    },
+    {
+      "source_file": "data_gb200/e2e_K4_gcn_spmm_F128_N100000.json",
+      "world_size": 4,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.0019804479479789737
+    },
+    {
+      "source_file": "data_gb200/e2e_K4_gcn_spmm_F128_N10000.json",
+      "world_size": 4,
+      "feature_dim": 128,
+      "measured_median_seconds": 0.0019274719953536988
+    }
+  ]
+}

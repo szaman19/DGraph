@@ -12,6 +12,7 @@
 #
 # SPDX-License-Identifier: (Apache-2.0)
 
+import os
 import pytest
 from DGraph.distributed.nccl import (
     NCCLGraphCommPlan,
@@ -25,7 +26,9 @@ import torch
 
 @pytest.fixture(scope="module")
 def init_nccl_backend_communicator():
-    comm = Communicator.init_process_group("nccl")
+    if not torch.cuda.is_available() or "RANK" not in os.environ or "WORLD_SIZE" not in os.environ:
+        pytest.skip("NCCL comm-plan tests require torchrun with CUDA GPUs")
+    comm = Communicator("nccl")
 
     rank = comm.get_rank()
     world_size = comm.get_world_size()

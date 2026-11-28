@@ -23,10 +23,10 @@ def test_static_graph_data(setup_data):
     # which at world_size=1 contains every edge (no cross-rank partitioning).
     assert static_graph.mesh_level == 6
     assert static_graph.mesh_graph_node_features.shape == torch.Size([40962, 3])
-    assert static_graph.mesh_graph_edge_features.shape == torch.Size([655320, 4])
+    assert static_graph.mesh_graph_edge_features.shape == torch.Size([327660, 4])
 
     comm_patterns = static_graph.distributed_comm_patterns
-    assert comm_patterns.mesh.local_edge_list.shape == torch.Size([655320, 2])
+    assert comm_patterns.mesh.local_edge_list.shape == torch.Size([327660, 2])
     assert comm_patterns.mesh.num_local_vertices == 40962
 
     assert static_graph.grid2mesh_graph_edge_features.shape == torch.Size([1618824, 4])

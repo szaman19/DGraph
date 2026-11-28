@@ -19,6 +19,10 @@ from DGraph.distributed.nccl import (
     NCCLEdgeConditionedGraphCommPlan,
     COO_to_NCCLEdgeConditionedCommPlan,
 )
+from DGraph.distributed.commInfo import (
+    CommunicationPattern,
+    build_communication_pattern,
+)
 
 
 def get_rank_mappings(num_vertices: int, world_size: int, rank: int):
@@ -422,7 +426,6 @@ class DistributedHeteroGraphDataset:
         ]
 
     def _generate_comm_plans(self, fname: str):
-
         self.paper_2_paper_comm_plan = COO_to_NCCLEdgeConditionedCommPlan(
             rank=self.rank,
             world_size=self.world_size,
@@ -487,3 +490,103 @@ class DistributedHeteroGraphDataset:
         comm_plans.append(self.institution_2_author_comm_plan)
 
         return comm_plans
+
+    def _vertex_partitioning(self, vertex_offset: torch.Tensor) -> torch.Tensor:
+        """Full [V] rank-id-per-vertex tensor for a vertex type, used by
+        build_communication_pattern. Reconstructed from the (contiguous)
+        vertex offsets rather than stored, since that's the same contiguous
+        partitioning the comm_plan_only=True path in __init__ already
+        assumes.
+        """
+        num_vertices = int(vertex_offset[-1].item())
+        mapping, _ = get_rank_mappings(num_vertices, self.world_size, self.rank)
+        return mapping
+
+    def get_halo_comm_patterns(
+        self, cache_dir: Optional[str] = None
+    ) -> List[CommunicationPattern]:
+        """Builds (or loads from disk cache) one CommunicationPattern per relation,
+        in the same (paper->paper, paper->author, author->paper,
+        author->institution, institution->author) order as
+        get_NCCL_comm_plans/edge_type.
+        """
+        import os
+        import time
+
+        cache_path = None
+        if cache_dir is not None:
+            os.makedirs(cache_dir, exist_ok=True)
+            cache_path = os.path.join(
+                cache_dir,
+                f"MAG240M_halo_patterns_rank_{self.rank}_of_{self.world_size}.pt",
+            )
+            if os.path.exists(cache_path):
+                if self.rank == 0:
+                    print(
+                        f"[MAG240M] loading cached halo comm patterns from {cache_path}",
+                        flush=True,
+                    )
+                return torch.load(cache_path, weights_only=False)
+
+        t0 = time.time()
+        paper_part = self._vertex_partitioning(self.paper_vertex_offset)
+        author_part = self._vertex_partitioning(self.author_vertex_offset)
+        institution_part = self._vertex_partitioning(self.institution_vertex_offset)
+
+        def _edges(edge_tensor: torch.Tensor, flip: bool = False) -> torch.Tensor:
+            e = edge_tensor.squeeze(0) if edge_tensor.dim() == 3 else edge_tensor
+            src, dst = (e[1], e[0]) if flip else (e[0], e[1])
+            return torch.stack([src, dst], dim=1)
+
+        if self.rank == 0:
+            print(
+                f"[MAG240M] building halo comm patterns for W={self.world_size} ...",
+                flush=True,
+            )
+
+        patterns = [
+            build_communication_pattern(
+                _edges(self.paper_2_paper_edges),
+                paper_part,
+                self.rank,
+                self.world_size,
+            ),
+            build_communication_pattern(
+                _edges(self.author_2_paper_edges, flip=True),
+                author_part,
+                self.rank,
+                self.world_size,
+                src_partitioning=paper_part,
+            ),
+            build_communication_pattern(
+                _edges(self.author_2_paper_edges),
+                paper_part,
+                self.rank,
+                self.world_size,
+                src_partitioning=author_part,
+            ),
+            build_communication_pattern(
+                _edges(self.author_2_institution_edges),
+                institution_part,
+                self.rank,
+                self.world_size,
+                src_partitioning=author_part,
+            ),
+            build_communication_pattern(
+                _edges(self.author_2_institution_edges, flip=True),
+                author_part,
+                self.rank,
+                self.world_size,
+                src_partitioning=institution_part,
+            ),
+        ]
+
+        if cache_path is not None:
+            torch.save(patterns, cache_path)
+        if self.rank == 0:
+            print(
+                f"[MAG240M] built halo comm patterns in {time.time() - t0:.1f}s"
+                + (f" (saved {cache_path})" if cache_path else ""),
+                flush=True,
+            )
+        return patterns

@@ -17,6 +17,7 @@ import torch.nn as nn
 import torch.distributed as dist
 from distributed_layers import DistributedBatchNorm1D
 from DGraph import Communicator
+from DGraph.utils.TimingReport import TimingReport
 import os.path as osp
 from CacheGenerator import get_cache
 import os
@@ -65,6 +66,7 @@ class CommAwareGAT(nn.Module):
         bias: bool = True,
         residual: bool = False,
         hetero: bool = False,
+        name: str = "gat",
     ):
         super(CommAwareGAT, self).__init__()
         self.conv1 = nn.Linear(in_channels, out_channels, bias=False)
@@ -74,6 +76,7 @@ class CommAwareGAT(nn.Module):
         self.residual = residual
         self.heads = heads
         self.hetero = hetero
+        self.name = name
         if self.residual:
             self.res_net = nn.Linear(in_channels, out_channels, bias=False)
         if bias:
@@ -174,34 +177,46 @@ class CommAwareGAT(nn.Module):
     def _forward_comm_plan(
         self, x, comm_plan: NCCLEdgeConditionedGraphCommPlan, x_j=None
     ):
-        h = self.conv1(x)
+        n = self.name
 
-        source_graph_plan = comm_plan.source_graph_plan
-        if self.hetero:
-            assert x_j is not None
-            h_j = self.conv1(x_j)
-            assert comm_plan.dest_graph_plan is not None
-            dest_graph_plan = comm_plan.dest_graph_plan
-        else:
-            h_j = h
-            dest_graph_plan = source_graph_plan
+        with TimingReport(f"{n}/compute/conv1"):
+            h = self.conv1(x)
+
+            source_graph_plan = comm_plan.source_graph_plan
+            if self.hetero:
+                assert x_j is not None
+                h_j = self.conv1(x_j)
+                assert comm_plan.dest_graph_plan is not None
+                dest_graph_plan = comm_plan.dest_graph_plan
+            else:
+                h_j = h
+                dest_graph_plan = source_graph_plan
 
         assert isinstance(self.comm._Communicator__backend_engine, NCCLBackendEngine)
 
-        h_i = self.comm.gather(h, comm_plan=dest_graph_plan)
+        with TimingReport(f"{n}/comm/gather_dest"):
+            h_i = self.comm.gather(h, comm_plan=dest_graph_plan)
 
-        h_j = self.comm.gather(h_j, comm_plan=source_graph_plan)
+        with TimingReport(f"{n}/comm/gather_src"):
+            h_j = self.comm.gather(h_j, comm_plan=source_graph_plan)
 
-        numerator = self._process_messages(h_i, h_j)
+        with TimingReport(f"{n}/compute/attention_score"):
+            numerator = self._process_messages(h_i, h_j)
 
-        denominator = self.comm.scatter(numerator, comm_plan=dest_graph_plan)
+        with TimingReport(f"{n}/comm/scatter_denom"):
+            denominator = self.comm.scatter(numerator, comm_plan=dest_graph_plan)
 
-        denominator = self.comm.gather(denominator, comm_plan=dest_graph_plan)
-        attention_messages = self._calc_attention_messages(h_j, numerator, denominator)
+        with TimingReport(f"{n}/comm/gather_denom"):
+            denominator = self.comm.gather(denominator, comm_plan=dest_graph_plan)
 
-        out = self.comm.scatter(attention_messages, comm_plan=dest_graph_plan)
+        with TimingReport(f"{n}/compute/attention_apply"):
+            attention_messages = self._calc_attention_messages(h_j, numerator, denominator)
 
-        out = self._apply_res_and_bias(out, x)
+        with TimingReport(f"{n}/comm/scatter_out"):
+            out = self.comm.scatter(attention_messages, comm_plan=dest_graph_plan)
+
+        with TimingReport(f"{n}/compute/res_bias"):
+            out = self._apply_res_and_bias(out, x)
 
         return out
 
@@ -289,7 +304,7 @@ class CommAwareRGAT(nn.Module):
         self.comm = comm
         relation_specific_convs = []
 
-        for _ in range(num_relations):
+        for r in range(num_relations):
             relation_specific_convs.append(
                 CommAwareGAT(
                     in_channels,
@@ -299,13 +314,14 @@ class CommAwareRGAT(nn.Module):
                     residual=True,
                     comm=comm,
                     hetero=True,
+                    name=f"rgat/layer0/rel{r}",
                 )
             )
         self.layers.append(nn.ModuleList(relation_specific_convs))
 
-        for _ in range(num_layers - 1):
+        for i in range(1, num_layers):
             relation_specific_convs = []
-            for _ in range(num_relations):
+            for r in range(num_relations):
                 relation_specific_convs.append(
                     CommAwareGAT(
                         hidden_channels,
@@ -315,6 +331,7 @@ class CommAwareRGAT(nn.Module):
                         residual=True,
                         comm=comm,
                         hetero=True,
+                        name=f"rgat/layer{i}/rel{r}",
                     )
                 )
             self.layers.append(nn.ModuleList(relation_specific_convs))
@@ -351,7 +368,10 @@ class CommAwareRGAT(nn.Module):
         outs = xs
 
         for i in range(self.num_layers):
-            temp_outs = [self.skip_layers[i](outs[feat]) for feat in range(len(outs))]
+            with TimingReport(f"rgat/layer{i}/compute/skip"):
+                temp_outs = [
+                    self.skip_layers[i](outs[feat]) for feat in range(len(outs))
+                ]
 
             for j, (edge_type, comm_plan) in enumerate(zip(edge_types, comm_plans)):
                 if j > 0:
@@ -362,12 +382,13 @@ class CommAwareRGAT(nn.Module):
                 temp_outs[dst_edge_type] += self.layers[i][j](  # type: ignore
                     outs[dst_edge_type], x_j=outs[src_edge_type], comm_plan=comm_plan
                 )
-            outs = [
-                self.bn_layers[i](temp_outs[feat]) for feat in range(len(temp_outs))
-            ]
-            for feat in range(len(outs)):
-                outs[feat] = self.in_place_relus[i * 3 + feat](outs[feat])
-                outs[feat] = self.in_place_dropouts[i * 3 + feat](outs[feat])
+            with TimingReport(f"rgat/layer{i}/compute/bn_act"):
+                outs = [
+                    self.bn_layers[i](temp_outs[feat]) for feat in range(len(temp_outs))
+                ]
+                for feat in range(len(outs)):
+                    outs[feat] = self.in_place_relus[i * 3 + feat](outs[feat])
+                    outs[feat] = self.in_place_dropouts[i * 3 + feat](outs[feat])
 
         dummy_prameters_use = bool(int(os.getenv("RGAT_DUMMY_ALL_PARAMS_USE", "0")))
         if dummy_prameters_use:

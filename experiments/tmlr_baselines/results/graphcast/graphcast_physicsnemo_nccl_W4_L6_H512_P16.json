@@ -1,0 +1,155 @@
+{
+  "benchmark": "graphcast_inference_compare",
+  "method": "physicsnemo",
+  "backend": "nccl",
+  "world_size": 4,
+  "oom": false,
+  "oom_per_rank": [
+    false,
+    false,
+    false,
+    false
+  ],
+  "p50_ms": 159.19155883789062,
+  "p95_ms": 159.42566299438477,
+  "mean_ms": 159.19714431762696,
+  "std_ms": 0.1740756036855012,
+  "trials_ms": [
+    159.29656982421875,
+    159.3027801513672,
+    159.28179931640625,
+    159.30374145507812,
+    159.3217315673828,
+    159.21311950683594,
+    159.4114532470703,
+    159.05938720703125,
+    159.177734375,
+    159.20538330078125,
+    159.69564819335938,
+    159.32691955566406,
+    159.0540771484375,
+    159.14866638183594,
+    159.02525329589844,
+    159.02828979492188,
+    158.995361328125,
+    159.13558959960938,
+    158.98434448242188,
+    158.97503662109375
+  ],
+  "throughput_grid_pts_per_sec": 6521953.84968414,
+  "max_peak_memory_gb": 10.215441703796387,
+  "max_peak_memory_bytes": 10968747008,
+  "peak_memory_bytes_per_rank": [
+    10903973888,
+    10939798016,
+    10932835840,
+    10968747008
+  ],
+  "config": {
+    "method": "physicsnemo",
+    "backend": "nccl",
+    "world_size": 4,
+    "mesh_level": 6,
+    "input_res": [
+      721,
+      1440
+    ],
+    "hidden_dim": 512,
+    "processor_layers": 16,
+    "input_dim_grid_nodes": 73,
+    "output_dim_grid_nodes": 73,
+    "dtype": "float32",
+    "warmup": 5,
+    "trials": 20,
+    "do_concat_trick": false,
+    "use_lat_lon_partitioning": true,
+    "seed": 42
+  },
+  "audit": {
+    "num_parameters": 35296329,
+    "mesh_edges": 327660,
+    "g2m_edges": 1618822,
+    "m2g_edges": 3114720,
+    "local_grid_nodes_rank0": 258840,
+    "local_mesh_nodes_rank0": 10175,
+    "local_mesh_edges_rank0": 81106,
+    "local_g2m_edges_rank0": 398728,
+    "local_m2g_edges_rank0": 776520,
+    "local_grid_nodes_per_rank": [
+      258840,
+      259560,
+      259559,
+      260281
+    ],
+    "local_mesh_nodes_per_rank": [
+      10175,
+      10303,
+      10178,
+      10306
+    ],
+    "local_mesh_edges_per_rank": [
+      81106,
+      82616,
+      81214,
+      82724
+    ],
+    "local_g2m_edges_per_rank": [
+      398728,
+      410609,
+      398802,
+      410683
+    ],
+    "local_m2g_edges_per_rank": [
+      776520,
+      778680,
+      778677,
+      780843
+    ],
+    "do_concat_trick": false,
+    "use_lat_lon_partitioning": true,
+    "expect_partitioned_input": true,
+    "produce_aggregated_output": false
+  },
+  "metadata": {
+    "timestamp": "2026-11-27T20:44:28",
+    "hostname": "b3-13-s1-dgx-03-c03",
+    "gpus": [
+      {
+        "index": 0,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 1,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 2,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      },
+      {
+        "index": 3,
+        "name": "NVIDIA GB200",
+        "compute_capability": "10.0",
+        "total_memory_bytes": 197568495616
+      }
+    ],
+    "cuda_version": "13.0",
+    "pytorch_version": "2.13.0+cu130",
+    "nccl_version": "2.29.7",
+    "pyg_version": "2.8.1",
+    "physicsnemo_version": "2.3.0",
+    "slurm": {
+      "SLURM_JOB_ID": "239109",
+      "SLURM_NODELIST": "b3-13-s1-dgx-03-c03",
+      "SLURM_NNODES": "1",
+      "SLURM_NTASKS": "1"
+    },
+    "git_commit": "e3ec0a7fb4ae3c65982cf768a598cbe02d76d20f"
+  }
+}
